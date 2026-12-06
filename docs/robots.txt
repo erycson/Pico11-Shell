@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://erycson.github.io/pico11-shell/sitemap.xml

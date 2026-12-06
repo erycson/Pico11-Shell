@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="en" class="dark scroll-smooth">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark" />
+  <title>Pico11 Shell — Native Windows 11 Desktop Shell in 167 MB</title>
+  <meta name="description" content="Ultra-lightweight native Windows 11 desktop shell built with React JSX + Tailwind CSS and compiled to WinAPI GDI via Ract v0.1.0. Zero WebView, zero Electron, ~167 MB idle OS RAM." />
+  <meta name="keywords" content="Pico11 Shell, PicoShell, Windows 11 shell replacement, explorer.exe alternative, Ract, Rust WinAPI GDI, low RAM Windows 11" />
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg" />
+  <link rel="canonical" href="https://erycson.github.io/pico11-shell/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Pico11 Shell — Native Windows 11 Desktop Shell in 167 MB" />
+  <meta property="og:description" content="Native Win32 GDI replacement for explorer.exe with Start Menu, 144 FPS Tabbed File Explorer, Dynamic Registry Context Menus, and Settings." />
+  <meta property="og:image" content="https://erycson.github.io/pico11-shell/assets/pico11-shell-logo.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "Pico11 Shell",
+    "operatingSystem": "Windows 11 x64",
+    "applicationCategory": "DesktopEnhancementApplication",
+    "softwareVersion": "0.1.0",
+    "license": "https://opensource.org/licenses/MIT"
+  }
+  </script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
+            display: ['"Space Grotesk"', '"Plus Jakarta Sans"', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    :root {
+      color-scheme: dark;
+      --accent: #22d3ee;
+      --accent-soft: rgba(34, 211, 238, 0.14);
+      --surface: #0d1117;
+      --scrollbar-thumb: #2b3545;
+      --scrollbar-track: #080a0f;
+      accent-color: var(--accent);
+      scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+    }
+    @supports not (scrollbar-color: auto) {
+      ::-webkit-scrollbar { width: 10px; height: 10px; }
+      ::-webkit-scrollbar-track { background: var(--scrollbar-track); }
+      ::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: 999px; }
+    }
+    body {
+      background-color: #080a0f;
+      color: #e6edf3;
+    }
+    .bg-grid {
+      background-image:
+        radial-gradient(circle at 50% 0%, rgba(34, 211, 238, 0.16), transparent 52%),
+        linear-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
+      background-size: 100% 100%, 48px 48px, 48px 48px;
+      background-position: top center;
+    }
+    .glass-card {
+      background: linear-gradient(180deg, rgba(19, 24, 34, 0.85) 0%, rgba(13, 17, 23, 0.92) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    }
+    /* Accessible tab indicator (border-bottom shape, never color alone) */
+    [role="tab"] {
+      position: relative;
+      flex: none;
+    }
+    [role="tab"][aria-selected="true"] {
+      color: #67e8f9;
+      background: rgba(34, 211, 238, 0.12);
+    }
+    [role="tab"][aria-selected="true"]::after {
+      content: "";
+      position: absolute;
+      inset: auto 10px 0 10px;
+      border-block-end: 2px solid #22d3ee;
+      border-radius: 999px;
+    }
+    nav a[aria-current="page"] {
+      color: #ffffff;
+      position: relative;
+    }
+    nav a[aria-current="page"]::after {
+      content: "";
+      position: absolute;
+      inset: auto 0 -6px 0;
+      border-block-end: 2px solid #22d3ee;
+    }
+    :focus-visible {
+      outline: 2px solid #22d3ee;
+      outline-offset: 2px;
+      border-radius: 6px;
+    }
+  </style>
+</head>
+<body class="font-sans antialiased selection:bg-cyan-400/25 selection:text-cyan-100">
+
+  <!-- Top Navigation -->
+  <header class="sticky top-0 z-50 border-b border-white/[0.07] bg-[#080a0f]/80 backdrop-blur-xl">
+    <div class="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-5 sm:px-6">
+      <a href="index.html" class="flex items-center gap-2.5 group shrink-0">
+        <!-- Isometric Pico11 Shell Mark -->
+        <svg class="h-8 w-8 transition-transform duration-200 group-hover:scale-105" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+          <path d="M16 14L27 8L27 25L41 31L41 40L27 46L27 56L16 50V14Z" fill="#22d3ee" fill-opacity="0.16" stroke="#22d3ee" stroke-width="2" stroke-linejoin="round"/>
+          <path d="M16 14L25 18.5V43.5L16 49V14Z" fill="#22d3ee"/>
+          <path d="M27 8L40 14.5V25L27 19V8Z" fill="#38bdf8"/>
+          <path d="M42 15.5L51 20V35.5L42 40V15.5Z" fill="#0ea5e9"/>
+          <path d="M27 33L40 27.5V38L27 43.5V33Z" fill="#22d3ee"/>
+          <path d="M44 19.5L46.8 20.8V23.4L44 22.1V19.5ZM47.6 21.2L50 22.3V24.9L47.6 23.8V21.2Z" fill="#e0f2fe" fill-opacity="0.92"/>
+        </svg>
+        <span class="font-display text-lg font-bold tracking-tight text-white">Pico11 <span class="font-normal text-cyan-400">Shell</span></span>
+        <span class="hidden rounded-full border border-cyan-400/30 bg-cyan-400/10 px-2 py-0.5 font-mono text-[11px] font-medium text-cyan-300 sm:inline">v0.1.0</span>
+      </a>
+
+      <nav class="hidden items-center gap-7 text-sm text-slate-400 md:flex" aria-label="Primary">
+        <a href="index.html" aria-current="page" class="transition-colors hover:text-white" data-i18n="navOverview">Overview</a>
+        <a href="#features" class="transition-colors hover:text-white" data-i18n="navFeatures">Features</a>
+        <a href="#scope" class="transition-colors hover:text-white" data-i18n="navScope">Scope</a>
+        <a href="#benchmarks" class="transition-colors hover:text-white" data-i18n="navBench">Benchmarks</a>
+        <a href="docs.html" class="transition-colors hover:text-cyan-300" data-i18n="navDocs">Docs</a>
+        <a href="https://github.com/erycson/pico11-shell" target="_blank" rel="noopener" class="transition-colors hover:text-white">GitHub</a>
+      </nav>
+
+      <div class="flex items-center gap-2.5 shrink-0">
+        <div class="inline-flex rounded-lg border border-white/10 bg-[#0f141d] p-0.5 font-mono text-[11px] font-medium" role="group" aria-label="Language">
+          <button type="button" id="btn-en" onclick="setLang('en')" class="rounded-md px-2 py-1 transition">EN</button>
+          <button type="button" id="btn-pt" onclick="setLang('pt')" class="rounded-md px-2 py-1 transition">PT</button>
+        </div>
+        <a href="#download" class="hidden rounded-lg bg-cyan-400 px-3.5 py-1.5 text-xs font-semibold text-[#051018] transition hover:bg-cyan-300 sm:inline-flex" data-i18n="navDownload">
+          Download
+        </a>
+        <button type="button" popovertarget="mobile-nav" aria-label="Open menu" class="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 bg-white/[0.03] text-slate-300 md:hidden">
+          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Native Mobile Popover Nav -->
+    <div id="mobile-nav" popover="auto" class="m-0 ml-auto mt-16 mr-4 w-64 rounded-2xl border border-white/10 bg-[#0e131c]/95 p-4 text-sm text-slate-200 shadow-2xl backdrop-blur-xl">
+      <nav class="flex flex-col gap-2" aria-label="Mobile">
+        <a href="index.html" aria-current="page" class="rounded-lg px-3 py-2 hover:bg-white/[0.06]" data-i18n="navOverview">Overview</a>
+        <a href="#features" class="rounded-lg px-3 py-2 hover:bg-white/[0.06]" data-i18n="navFeatures">Features</a>
+        <a href="#scope" class="rounded-lg px-3 py-2 hover:bg-white/[0.06]" data-i18n="navScope">Scope</a>
+        <a href="#benchmarks" class="rounded-lg px-3 py-2 hover:bg-white/[0.06]" data-i18n="navBench">Benchmarks</a>
+        <a href="docs.html" class="rounded-lg px-3 py-2 text-cyan-300 hover:bg-white/[0.06]" data-i18n="navDocs">Docs</a>
+        <a href="https://github.com/erycson/pico11-shell" target="_blank" rel="noopener" class="rounded-lg px-3 py-2 hover:bg-white/[0.06]">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <!-- Hero Section -->
+    <section class="bg-grid relative overflow-hidden pt-16 pb-24 md:pt-24 md:pb-28">
+      <div class="mx-auto max-w-6xl px-5 sm:px-6">
+        <div class="mx-auto max-w-3xl text-center">
+          <div class="inline-flex items-center gap-2 rounded-full border border-cyan-400/25 bg-cyan-400/[0.08] px-3.5 py-1 font-mono text-xs text-cyan-300">
+            <span class="h-1.5 w-1.5 rounded-full bg-cyan-400"></span>
+            <span data-i18n="heroBadge">v0.1.0 Official Release • Native Win32 GDI • MIT</span>
+          </div>
+
+          <h1 class="mt-6 font-display text-4xl font-bold tracking-tight text-white sm:text-5xl md:text-[60px] md:leading-[1.06]" data-i18n="heroTitle">
+            Windows 11 Desktop Shell, Rebuilt in 167 MB
+          </h1>
+
+          <p class="mx-auto mt-5 max-w-2xl text-base leading-relaxed text-slate-400 sm:text-lg" data-i18n="heroDesc">
+            A pure native replacement for <code class="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[0.9em] text-slate-200">explorer.exe</code> written in modular React JSX + Tailwind CSS and compiled directly to WinAPI GDI via <a href="https://github.com/erycson/ract" target="_blank" rel="noopener" class="text-cyan-300 underline decoration-cyan-400/40 underline-offset-4 hover:text-cyan-200">Ract v0.1.0</a>. Zero WebView2. Zero Electron.
+          </p>
+
+          <!-- CTAs -->
+          <div class="mt-8 flex flex-wrap items-center justify-center gap-3.5">
+            <a href="https://github.com/erycson/pico11-shell/releases/tag/v0.1.0" target="_blank" rel="noopener" class="inline-flex items-center gap-2 rounded-xl bg-cyan-400 px-6 py-3 text-sm font-semibold text-[#051018] shadow-[0_0_32px_rgba(34,211,238,0.28)] transition hover:bg-cyan-300">
+              <span data-i18n="ctaDownload">Download PicoShell v0.1.0</span>
+              <span aria-hidden="true">&rarr;</span>
+            </a>
+            <a href="docs.html" class="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/[0.03] px-6 py-3 text-sm font-medium text-slate-200 transition hover:border-cyan-400/40 hover:bg-white/[0.06]" data-i18n="ctaDocs">
+              Read Documentation
+            </a>
+          </div>
+        </div>
+
+        <!-- Interactive Pico11 Shell Showcase (100% Shell Views) -->
+        <div class="relative mx-auto mt-14 max-w-5xl">
+          <!-- Floating Telemetry Pill -->
+          <div class="pointer-events-none absolute -top-3.5 right-5 z-20 hidden items-center gap-2.5 rounded-full border border-cyan-400/30 bg-[#0c111a]/95 px-4 py-1.5 font-mono text-xs text-slate-200 shadow-xl backdrop-blur sm:flex">
+            <span class="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]"></span>
+            <span>OS RAM: <strong class="text-cyan-300">167 MB</strong></span>
+            <span class="text-slate-600">|</span>
+            <span>144 FPS Win32 GDI</span>
+          </div>
+
+          <!-- Accessible Tabbed Screen Frame -->
+          <div class="rounded-2xl border border-white/10 bg-[#0c1017]/90 p-2 shadow-[0_32px_90px_rgba(0,0,0,0.8)]">
+            <div class="overflow-hidden rounded-xl border border-white/[0.06] bg-[#141b24]">
+              <div id="panel-explorer" role="tabpanel" aria-labelledby="tab-explorer" tabindex="0">
+                <img src="assets/explorer.png" alt="Pico11 Shell v0.1.0 File Explorer with Details pane, Known Folder tree, and flush drive bars" class="block h-auto w-full" />
+              </div>
+              <div id="panel-start" role="tabpanel" aria-labelledby="tab-start" hidden>
+                <img src="assets/start.png" alt="Pico11 Shell v0.1.0 Windows 11 Start Menu with official 64x64 icons, Pinned, Recent, and Category view" class="block h-auto w-full" loading="lazy" />
+              </div>
+              <div id="panel-context" role="tabpanel" aria-labelledby="tab-context" hidden>
+                <img src="assets/explorer-ctx.png" alt="Pico11 Shell v0.1.0 Dynamic Windows Registry Context Menu with real installed app icons and verbs" class="block h-auto w-full" loading="lazy" />
+              </div>
+              <div id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
+                <img src="assets/settings.png" alt="Pico11 Shell v0.1.0 Settings app with live RAM telemetry, themes, and RamTrim" class="block h-auto w-full" loading="lazy" />
+              </div>
+            </div>
+          </div>
+
+          <!-- Accessible Tablist -->
+          <div class="mt-5 flex justify-center">
+            <div id="showcase-tabs" role="tablist" aria-label="Pico11 Shell views" class="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-white/10 bg-[#0e131c] p-1 text-xs font-medium">
+              <button type="button" role="tab" id="tab-explorer" aria-selected="true" tabindex="0" data-panel="panel-explorer" class="rounded-lg px-4 py-2 text-slate-400 transition hover:text-white" data-i18n="tabExplorer">File Explorer</button>
+              <button type="button" role="tab" id="tab-start" aria-selected="false" tabindex="-1" data-panel="panel-start" class="rounded-lg px-4 py-2 text-slate-400 transition hover:text-white" data-i18n="tabStart">Start Menu</button>
+              <button type="button" role="tab" id="tab-context" aria-selected="false" tabindex="-1" data-panel="panel-context" class="rounded-lg px-4 py-2 text-slate-400 transition hover:text-white" data-i18n="tabContext">Context Menu</button>
+              <button type="button" role="tab" id="tab-settings" aria-selected="false" tabindex="-1" data-panel="panel-settings" class="rounded-lg px-4 py-2 text-slate-400 transition hover:text-white" data-i18n="tabSettings">Settings</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bento Features Grid -->
+    <section id="features" class="border-t border-white/[0.06] py-24">
+      <div class="mx-auto max-w-6xl px-5 sm:px-6">
+        <div class="max-w-2xl">
+          <span class="font-mono text-xs font-semibold uppercase tracking-widest text-cyan-400" data-i18n="featEyebrow">Core Capabilities</span>
+          <h2 class="mt-2 font-display text-3xl font-bold tracking-tight text-white sm:text-4xl" data-i18n="featTitle">Everything a desktop shell needs. Nothing it doesn't.</h2>
+          <p class="mt-3 text-sm leading-relaxed text-slate-400 sm:text-base" data-i18n="featSub">
+            Designed to feel authentically Windows 11 while stripping away the hundreds of megabytes of XAML, WebView2, and background host overhead.
+          </p>
+        </div>
+
+        <div class="mt-12 grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
+          <article class="glass-card rounded-2xl p-6">
+            <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-400/10 font-mono text-sm font-bold text-cyan-300">01</div>
+            <h3 class="mt-4 font-display text-lg font-semibold text-white" data-i18n="f1Title">144 FPS Native Input Engine</h3>
+            <p class="mt-2 text-sm leading-relaxed text-slate-400" data-i18n="f1Desc">
+              Custom Win32 <code class="font-mono text-xs text-slate-300">WNDPROC</code> engine handles double-buffered GDI marquee selection, animated Drag &amp; Drop Ghost Cards, Ctrl/Shift multi-select, and full keyboard shortcuts without React lag.
+            </p>
+          </article>
+
+          <article class="glass-card rounded-2xl p-6">
+            <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-400/10 font-mono text-sm font-bold text-cyan-300">02</div>
+            <h3 class="mt-4 font-display text-lg font-semibold text-white" data-i18n="f2Title">Dynamic Registry Context Menu</h3>
+            <p class="mt-2 text-sm leading-relaxed text-slate-400" data-i18n="f2Desc">
+              Queries real installed shell verbs and app icons directly from <code class="font-mono text-xs text-slate-300">HKCR</code> (VS Code, Git Bash, Edit, Run as Admin, Defender Scan) plus native file handler launching via <code class="font-mono text-xs text-slate-300">AssocQueryStringW</code>.
+            </p>
+          </article>
+
+          <article class="glass-card rounded-2xl p-6">
+            <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-400/10 font-mono text-sm font-bold text-cyan-300">03</div>
+            <h3 class="mt-4 font-display text-lg font-semibold text-white" data-i18n="f3Title">Official Windows 11 Icons</h3>
+            <p class="mt-2 text-sm leading-relaxed text-slate-400" data-i18n="f3Desc">
+              Extracts crisp 64×64 &amp; 128×128 shell icons via <code class="font-mono text-xs text-slate-300">IShellItemImageFactory</code> and <code class="font-mono text-xs text-slate-300">PrivateExtractIconsW</code>, with automatic fallback for ultra-trimmed Pico11 OS installs.
+            </p>
+          </article>
+
+          <article class="glass-card rounded-2xl p-6">
+            <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-400/10 font-mono text-sm font-bold text-cyan-300">04</div>
+            <h3 class="mt-4 font-display text-lg font-semibold text-white" data-i18n="f4Title">Complete Start Menu</h3>
+            <p class="mt-2 text-sm leading-relaxed text-slate-400" data-i18n="f4Desc">
+              Pinned apps, Recent files with <em>Show all</em> and resolved <code class="font-mono text-xs text-slate-300">.lnk</code> paths, All Apps in Category (floating modal), Grid, or List views, 2-column instant Search, and Power actions.
+            </p>
+          </article>
+
+          <article class="glass-card rounded-2xl p-6">
+            <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-400/10 font-mono text-sm font-bold text-cyan-300">05</div>
+            <h3 class="mt-4 font-display text-lg font-semibold text-white" data-i18n="f5Title">8-Mode Tabbed File Explorer</h3>
+            <p class="mt-2 text-sm leading-relaxed text-slate-400" data-i18n="f5Desc">
+              Multi-tab browsing, Known Folder sidebar tree, Extra Large (128px) through Details/Tiles/Content views, real Recycle Bin deletion, NTFS Details pane, and Windows Properties dialog.
+            </p>
+          </article>
+
+          <article class="glass-card rounded-2xl p-6">
+            <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-400/10 font-mono text-sm font-bold text-cyan-300">06</div>
+            <h3 class="mt-4 font-display text-lg font-semibold text-white" data-i18n="f6Title">Zero-Bloat Ract Runtime</h3>
+            <p class="mt-2 text-sm leading-relaxed text-slate-400" data-i18n="f6Desc">
+              Runs as a borderless <code class="font-mono text-xs text-slate-300">WS_POPUP + HWND_BOTTOM</code> surface compiled directly to Win32 GDI — no local HTTP server, no Chromium, and dynamic DLL loading for stripped OS builds.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- What It Does / Does Not Do (Honest Transparency) -->
+    <section id="scope" class="border-t border-white/[0.06] py-24">
+      <div class="mx-auto max-w-6xl px-5 sm:px-6">
+        <div class="mx-auto max-w-2xl text-center">
+          <span class="font-mono text-xs font-semibold uppercase tracking-widest text-cyan-400" data-i18n="scopeEyebrow">v0.1.0 Transparency</span>
+          <h2 class="mt-2 font-display text-3xl font-bold tracking-tight text-white sm:text-4xl" data-i18n="scopeTitle">What Pico11 Shell Does — and Doesn't</h2>
+          <p class="mt-3 text-sm leading-relaxed text-slate-400" data-i18n="scopeSub">
+            Clear expectations before you replace <code class="font-mono text-xs text-slate-300">explorer.exe</code>. Every omitted feature is an intentional trade-off to stay near 167 MB.
+          </p>
+        </div>
+
+        <div class="mt-12 grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <div class="rounded-2xl border border-emerald-400/20 bg-[#0b1315] p-7">
+            <div class="flex items-center gap-2.5 font-display text-lg font-semibold text-emerald-300">
+              <span class="inline-flex h-6 w-6 items-center justify-center rounded-full bg-emerald-400/15 text-xs">&#10003;</span>
+              <span data-i18n="doTitle">Included in v0.1.0</span>
+            </div>
+            <ul class="mt-5 space-y-3 text-sm leading-relaxed text-slate-300">
+              <li data-i18n="do1">Borderless fullscreen shell (<code class="font-mono text-xs text-cyan-300">WS_POPUP</code> + <code class="font-mono text-xs text-cyan-300">HWND_BOTTOM</code>) replacing <code class="font-mono text-xs text-cyan-300">explorer.exe</code>.</li>
+              <li data-i18n="do2">Official Windows 11 Start logo &amp; 64×64 / 128×128 shell icons, with fallback on stripped Pico11 ISOs.</li>
+              <li data-i18n="do3">Start Menu: Pinned, Recent + Show All, All Apps (Category modal, Grid, List), 2-column Search, Power menu.</li>
+              <li data-i18n="do4">Tabbed File Explorer: 8 view modes, Details pane, 144 FPS GDI marquee multi-select, animated Drag &amp; Drop Ghost, Recycle Bin, and keyboard shortcuts.</li>
+              <li data-i18n="do5">Dynamic Windows Registry right-click context menu (<code class="font-mono text-xs text-cyan-300">HKCR</code>) &amp; registered file association launching.</li>
+              <li data-i18n="do6">Settings app (themes, live RAM/drive telemetry, Defender scans, RamTrim) + automatic EN / PT-BR detection.</li>
+            </ul>
+          </div>
+
+          <div class="rounded-2xl border border-amber-400/20 bg-[#14100b] p-7">
+            <div class="flex items-center gap-2.5 font-display text-lg font-semibold text-amber-300">
+              <span class="inline-flex h-6 w-6 items-center justify-center rounded-full bg-amber-400/15 text-xs">&#10005;</span>
+              <span data-i18n="notTitle">Not Included in v0.1.0</span>
+            </div>
+            <ul class="mt-5 space-y-3 text-sm leading-relaxed text-slate-300">
+              <li data-i18n="not1">Third-party system tray icons (<code class="font-mono text-xs text-slate-400">Shell_NotifyIcon</code>) from background apps (Steam, Discord, VPNs).</li>
+              <li data-i18n="not2">Shortcut icons painted directly on the desktop wallpaper (manage Desktop via Explorer's sidebar).</li>
+              <li data-i18n="not3">In-process COM <code class="font-mono text-xs text-slate-400">IContextMenu</code> cascading DLL submenus (e.g. nested WinRAR/7-Zip extensions) — reads standard Registry verbs.</li>
+              <li data-i18n="not4">Cross-window OLE drag-and-drop into external Win32 or browser windows.</li>
+              <li data-i18n="not5">Widgets, Copilot, Action Center toast notifications, Alt+Tab replacement, or multi-monitor taskbars.</li>
+            </ul>
+            <a href="docs.html#capabilities" class="mt-6 inline-flex items-center gap-1.5 font-mono text-xs font-medium text-cyan-300 hover:text-cyan-200" data-i18n="scopeLink">
+              Read full capability matrix &rarr;
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Benchmarks & Real QEMU VM Proof -->
+    <section id="benchmarks" class="border-t border-white/[0.06] py-24">
+      <div class="mx-auto max-w-5xl px-5 sm:px-6">
+        <div class="text-center">
+          <span class="font-mono text-xs font-semibold uppercase tracking-widest text-cyan-400" data-i18n="benchEyebrow">Measured Reality</span>
+          <h2 class="mt-2 font-display text-3xl font-bold tracking-tight text-white sm:text-4xl" data-i18n="benchTitle">167 MB Total Windows 11 RAM — Proven Live</h2>
+        </div>
+
+        <div class="glass-card mt-10 space-y-7 rounded-2xl p-6 sm:p-8">
+          <div class="space-y-5">
+            <div>
+              <div class="flex items-center justify-between text-sm">
+                <span class="font-medium text-white">Windows 11 24H2 + Pico11 Shell v0.1.0 (Win32 GDI)</span>
+                <span class="font-mono font-semibold text-cyan-300">167 MB RAM</span>
+              </div>
+              <div class="mt-2 h-3 w-full overflow-hidden rounded-full bg-white/[0.06]">
+                <div class="h-full w-[8%] rounded-full bg-gradient-to-r from-cyan-400 to-sky-400"></div>
+              </div>
+            </div>
+
+            <div>
+              <div class="flex items-center justify-between text-sm">
+                <span class="font-medium text-slate-400">Windows 11 Stock (explorer.exe + SystemApps)</span>
+                <span class="font-mono text-slate-400">~2,100 MB RAM</span>
+              </div>
+              <div class="mt-2 h-3 w-full overflow-hidden rounded-full bg-white/[0.06]">
+                <div class="h-full w-full rounded-full bg-slate-600/80"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 gap-4 border-t border-white/[0.07] pt-6 sm:grid-cols-3">
+            <div class="rounded-xl bg-white/[0.02] p-4 text-center">
+              <div class="font-display text-2xl font-bold text-cyan-300">167 / 1023 MB</div>
+              <div class="mt-1 text-xs text-slate-400" data-i18n="statRam">Total OS RAM in Live QEMU VM</div>
+            </div>
+            <div class="rounded-xl bg-white/[0.02] p-4 text-center">
+              <div class="font-display text-2xl font-bold text-white">16.48 MB</div>
+              <div class="mt-1 text-xs text-slate-400" data-i18n="statWs">PicoShell.exe Working Set</div>
+            </div>
+            <div class="rounded-xl bg-white/[0.02] p-4 text-center">
+              <div class="font-display text-2xl font-bold text-white">0 MB</div>
+              <div class="mt-1 text-xs text-slate-400" data-i18n="statWeb">WebView2 / Electron Overhead</div>
+            </div>
+          </div>
+
+          <!-- Real QEMU Capture -->
+          <div class="border-t border-white/[0.07] pt-6">
+            <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <span class="text-xs font-medium text-slate-300" data-i18n="proofLabel">Live QEMU Capture — Windows 11 24H2 x64 (1 GB RAM) running Pico11 Shell v0.1.0 with Settings open</span>
+              <span class="rounded-md bg-cyan-400/15 px-2.5 py-0.5 font-mono text-[11px] text-cyan-300">RAM 154/1023 MB (15%) • 1.7 MB WS</span>
+            </div>
+            <div class="overflow-hidden rounded-xl border border-white/10 bg-[#0d1117]">
+              <img src="assets/ram-proof.png" alt="Live Windows 11 24H2 QEMU capture proving 167 MB of 1023 MB total OS RAM with Pico11 Shell v0.1.0" class="block h-auto w-full" loading="lazy" />
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Download & Safe Preview Section (100% Pico11 Shell) -->
+    <section id="download" class="border-t border-white/[0.06] py-24">
+      <div class="mx-auto max-w-5xl px-5 sm:px-6">
+        <div class="glass-card rounded-2xl p-8 sm:p-10">
+          <div class="grid grid-cols-1 items-center gap-8 md:grid-cols-2">
+            <div>
+              <span class="inline-flex items-center gap-2 rounded-full border border-cyan-400/25 bg-cyan-400/10 px-3 py-1 font-mono text-xs text-cyan-300">
+                Pico11 Shell • v0.1.0
+              </span>
+              <h2 class="mt-4 font-display text-2xl font-bold text-white sm:text-3xl" data-i18n="dlTitle">Try PicoShell Safely Today</h2>
+              <p class="mt-3 text-sm leading-relaxed text-slate-400" data-i18n="dlDesc">
+                Run <code class="font-mono text-xs text-cyan-300">Testar-PicoShell.cmd</code> on any Windows 11 machine to test PicoShell inside a preview window without touching <code class="font-mono text-xs text-slate-300">explorer.exe</code> — or deploy it as your full desktop shell.
+              </p>
+              <div class="mt-6 flex flex-wrap gap-3">
+                <a href="https://github.com/erycson/pico11-shell/releases/tag/v0.1.0" target="_blank" rel="noopener" class="rounded-xl bg-cyan-400 px-5 py-2.5 text-sm font-semibold text-[#051018] transition hover:bg-cyan-300" data-i18n="dlBtn1">
+                  Download v0.1.0 (.zip)
+                </a>
+                <a href="docs.html#build-from-source" class="rounded-xl border border-white/15 px-5 py-2.5 text-sm font-medium text-slate-200 transition hover:bg-white/[0.05]" data-i18n="dlBtn2">
+                  Build from Source
+                </a>
+              </div>
+            </div>
+            <div class="rounded-xl border border-white/10 bg-[#090c12] p-5 font-mono text-xs leading-relaxed text-slate-300">
+              <div class="mb-3 flex items-center gap-1.5 text-[11px] text-slate-500">
+                <span class="h-2.5 w-2.5 rounded-full bg-white/15"></span>
+                <span class="h-2.5 w-2.5 rounded-full bg-white/15"></span>
+                <span class="h-2.5 w-2.5 rounded-full bg-white/15"></span>
+                <span class="ml-2">PowerShell — Preview Mode</span>
+              </div>
+              <pre class="overflow-x-auto text-cyan-200"><code># Safe preview window (keeps explorer.exe)
+.\Testar-PicoShell.cmd
+
+# Direct flags
+.\PicoShell.exe --preview
+.\PicoShell.exe --preview-start
+.\PicoShell.exe --preview-settings</code></pre>
+            </div>
+          </div>
+        </div>
+
+        <!-- Subtle Sister Project Cross-Link (No Mixed Screenshots) -->
+        <div class="mt-6 flex flex-col items-start justify-between gap-4 rounded-2xl border border-indigo-400/20 bg-indigo-500/[0.05] px-6 py-5 sm:flex-row sm:items-center">
+          <div class="flex items-center gap-3.5">
+            <svg class="h-9 w-9 shrink-0" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+              <path d="M16 14L27 8L27 25L41 31L41 40L27 46L27 56L16 50V14Z" fill="#60a5fa" fill-opacity="0.18" stroke="#60a5fa" stroke-width="2" stroke-linejoin="round"/>
+              <path d="M16 14L25 18.5V43.5L16 49V14Z" fill="#38bdf8"/>
+              <path d="M27 8L40 14.5V25L27 19V8Z" fill="#60a5fa"/>
+              <path d="M42 15.5L51 20V35.5L42 40V15.5Z" fill="#818cf8"/>
+              <path d="M27 33L40 27.5V38L27 43.5V33Z" fill="#6366f1"/>
+            </svg>
+            <div>
+              <div class="font-display text-sm font-semibold text-white" data-i18n="ecoTitle">Want a minimal ~3.39 GB Windows 11 ISO with PicoShell pre-installed?</div>
+              <div class="mt-0.5 text-xs text-slate-400" data-i18n="ecoDesc">Explore our sister project <strong class="text-indigo-300">Pico11 Builder</strong> to trim any official Microsoft Windows 11 x64 ISO.</div>
+            </div>
+          </div>
+          <a href="https://erycson.github.io/pico11-builder/" target="_blank" rel="noopener" class="shrink-0 rounded-lg border border-indigo-400/35 bg-indigo-400/10 px-4 py-2 font-mono text-xs font-medium text-indigo-200 transition hover:bg-indigo-400/20" data-i18n="ecoBtn">
+            Open Pico11 Builder &rarr;
+          </a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Footer -->
+  <footer class="border-t border-white/[0.06] py-10 text-xs text-slate-500">
+    <div class="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-5 sm:flex-row sm:px-6">
+      <div class="flex items-center gap-2.5">
+        <span class="font-display font-semibold text-slate-300">Pico11 <span class="font-normal text-cyan-400">Shell</span></span>
+        <span>&bull;</span>
+        <span>v0.1.0</span>
+        <span>&bull;</span>
+        <span>MIT License</span>
+      </div>
+      <div class="flex flex-wrap items-center gap-6">
+        <a href="docs.html" class="hover:text-slate-300" data-i18n="navDocs">Docs</a>
+        <a href="https://github.com/erycson/pico11-shell" target="_blank" rel="noopener" class="hover:text-slate-300">pico11-shell</a>
+        <a href="https://github.com/erycson/pico11-builder" target="_blank" rel="noopener" class="hover:text-slate-300">pico11-builder</a>
+        <a href="https://github.com/erycson/ract" target="_blank" rel="noopener" class="hover:text-slate-300">Ract v0.1.0</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    // Accessible Tablist (keyboard arrows + ARIA + initial state)
+    const tabs = Array.from(document.querySelectorAll('#showcase-tabs [role="tab"]'));
+    function selectTab(target, focusTab = false) {
+      tabs.forEach((tab) => {
+        const active = tab === target;
+        tab.setAttribute('aria-selected', String(active));
+        tab.tabIndex = active ? 0 : -1;
+        const panel = document.getElementById(tab.dataset.panel);
+        if (panel) {
+          panel.hidden = !active;
+          if (active) panel.setAttribute('tabindex', '0');
+          else panel.removeAttribute('tabindex');
+        }
+      });
+      if (focusTab) target.focus();
+      target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+    tabs.forEach((tab, idx) => {
+      tab.addEventListener('click', () => selectTab(tab));
+      tab.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowRight') { e.preventDefault(); selectTab(tabs[(idx + 1) % tabs.length], true); }
+        else if (e.key === 'ArrowLeft') { e.preventDefault(); selectTab(tabs[(idx - 1 + tabs.length) % tabs.length], true); }
+        else if (e.key === 'Home') { e.preventDefault(); selectTab(tabs[0], true); }
+        else if (e.key === 'End') { e.preventDefault(); selectTab(tabs[tabs.length - 1], true); }
+      });
+    });
+
+    // Bilingual EN / PT-BR
+    const I18N = {
+      en: {
+        navOverview: 'Overview', navFeatures: 'Features', navScope: 'Scope', navBench: 'Benchmarks', navDocs: 'Docs', navDownload: 'Download',
+        heroBadge: 'v0.1.0 Official Release • Native Win32 GDI • MIT',
+        heroTitle: 'Windows 11 Desktop Shell, Rebuilt in 167 MB',
+        heroDesc: 'A pure native replacement for explorer.exe written in modular React JSX + Tailwind CSS and compiled directly to WinAPI GDI via Ract v0.1.0. Zero WebView2. Zero Electron.',
+        ctaDownload: 'Download PicoShell v0.1.0', ctaDocs: 'Read Documentation',
+        tabExplorer: 'File Explorer', tabStart: 'Start Menu', tabContext: 'Context Menu', tabSettings: 'Settings',
+        featEyebrow: 'Core Capabilities', featTitle: "Everything a desktop shell needs. Nothing it doesn't.",
+        featSub: 'Designed to feel authentically Windows 11 while stripping away hundreds of megabytes of XAML, WebView2, and background host overhead.',
+        f1Title: '144 FPS Native Input Engine',
+        f1Desc: 'Custom Win32 WNDPROC engine handles double-buffered GDI marquee selection, animated Drag & Drop Ghost Cards, Ctrl/Shift multi-select, and full keyboard shortcuts without React lag.',
+        f2Title: 'Dynamic Registry Context Menu',
+        f2Desc: 'Queries real installed shell verbs and app icons directly from HKCR (VS Code, Git Bash, Edit, Run as Admin, Defender Scan) plus native file handler launching via AssocQueryStringW.',
+        f3Title: 'Official Windows 11 Icons',
+        f3Desc: 'Extracts crisp 64×64 & 128×128 shell icons via IShellItemImageFactory and PrivateExtractIconsW, with automatic fallback for ultra-trimmed Pico11 OS installs.',
+        f4Title: 'Complete Start Menu',
+        f4Desc: 'Pinned apps, Recent files with Show all and resolved .lnk paths, All Apps in Category (floating modal), Grid, or List views, 2-column instant Search, and Power actions.',
+        f5Title: '8-Mode Tabbed File Explorer',
+        f5Desc: 'Multi-tab browsing, Known Folder sidebar tree, Extra Large (128px) through Details/Tiles/Content views, real Recycle Bin deletion, NTFS Details pane, and Windows Properties dialog.',
+        f6Title: 'Zero-Bloat Ract Runtime',
+        f6Desc: 'Runs as a borderless WS_POPUP + HWND_BOTTOM surface compiled directly to Win32 GDI — no local HTTP server, no Chromium, and dynamic DLL loading for stripped OS builds.',
+        scopeEyebrow: 'v0.1.0 Transparency', scopeTitle: "What Pico11 Shell Does — and Doesn't",
+        scopeSub: 'Clear expectations before you replace explorer.exe. Every omitted feature is an intentional trade-off to stay near 167 MB.',
+        doTitle: 'Included in v0.1.0', notTitle: 'Not Included in v0.1.0', scopeLink: 'Read full capability matrix →',
+        do1: 'Borderless fullscreen shell (WS_POPUP + HWND_BOTTOM) replacing explorer.exe.',
+        do2: 'Official Windows 11 Start logo & 64×64 / 128×128 shell icons, with fallback on stripped Pico11 ISOs.',
+        do3: 'Start Menu: Pinned, Recent + Show All, All Apps (Category modal, Grid, List), 2-column Search, Power menu.',
+        do4: 'Tabbed File Explorer: 8 view modes, Details pane, 144 FPS GDI marquee multi-select, animated Drag & Drop Ghost, Recycle Bin, and keyboard shortcuts.',
+        do5: 'Dynamic Windows Registry right-click context menu (HKCR) & registered file association launching.',
+        do6: 'Settings app (themes, live RAM/drive telemetry, Defender scans, RamTrim) + automatic EN / PT-BR detection.',
+        not1: 'Third-party system tray icons (Shell_NotifyIcon) from background apps (Steam, Discord, VPNs).',
+        not2: "Shortcut icons painted directly on the desktop wallpaper (manage Desktop via Explorer's sidebar).",
+        not3: 'In-process COM IContextMenu cascading DLL submenus (e.g. nested WinRAR/7-Zip extensions) — reads standard Registry verbs.',
+        not4: 'Cross-window OLE drag-and-drop into external Win32 or browser windows.',
+        not5: 'Widgets, Copilot, Action Center toast notifications, Alt+Tab replacement, or multi-monitor taskbars.',
+        benchEyebrow: 'Measured Reality', benchTitle: '167 MB Total Windows 11 RAM — Proven Live',
+        statRam: 'Total OS RAM in Live QEMU VM', statWs: 'PicoShell.exe Working Set', statWeb: 'WebView2 / Electron Overhead',
+        proofLabel: 'Live QEMU Capture — Windows 11 24H2 x64 (1 GB RAM) running Pico11 Shell v0.1.0 with Settings open',
+        dlTitle: 'Try PicoShell Safely Today',
+        dlDesc: 'Run Testar-PicoShell.cmd on any Windows 11 machine to test PicoShell inside a preview window without touching explorer.exe — or deploy it as your full desktop shell.',
+        dlBtn1: 'Download v0.1.0 (.zip)', dlBtn2: 'Build from Source',
+        ecoTitle: 'Want a minimal ~3.39 GB Windows 11 ISO with PicoShell pre-installed?',
+        ecoDesc: 'Explore our sister project Pico11 Builder to trim any official Microsoft Windows 11 x64 ISO.',
+        ecoBtn: 'Open Pico11 Builder →'
+      },
+      pt: {
+        navOverview: 'Visão Geral', navFeatures: 'Recursos', navScope: 'Escopo', navBench: 'Benchmarks', navDocs: 'Docs', navDownload: 'Baixar',
+        heroBadge: 'v0.1.0 Lançamento Oficial • Win32 GDI Nativo • MIT',
+        heroTitle: 'Shell do Windows 11, Refeito em 167 MB',
+        heroDesc: 'Um substituto nativo puro para o explorer.exe escrito em React JSX modular + Tailwind CSS e compilado direto para WinAPI GDI via Ract v0.1.0. Zero WebView2. Zero Electron.',
+        ctaDownload: 'Baixar PicoShell v0.1.0', ctaDocs: 'Ler Documentação',
+        tabExplorer: 'Explorador de Arquivos', tabStart: 'Menu Iniciar', tabContext: 'Menu de Contexto', tabSettings: 'Configurações',
+        featEyebrow: 'Recursos Principais', featTitle: 'Tudo que um shell precisa. Nada do que pesa.',
+        featSub: 'Projetado para ser fiel ao Windows 11 eliminando centenas de megabytes de XAML, WebView2 e processos em segundo plano.',
+        f1Title: 'Motor de Input Nativo a 144 FPS',
+        f1Desc: 'Motor Win32 WNDPROC dedicado cuida da caixa de seleção GDI com double-buffer, card fantasma animado de Drag & Drop, seleção múltipla Ctrl/Shift e atalhos completos sem travamentos.',
+        f2Title: 'Menu de Contexto Dinâmico (HKCR)',
+        f2Desc: 'Consulta verbos e ícones reais instalados direto no Registro HKCR (VS Code, Git Bash, Editar, Admin, Defender) e abre arquivos pelo programa padrão via AssocQueryStringW.',
+        f3Title: 'Ícones Oficiais do Windows 11',
+        f3Desc: 'Extrai ícones nítidos em 64×64 e 128×128 via IShellItemImageFactory e PrivateExtractIconsW, com fallback automático para instalações Pico11 ultra-enxutas.',
+        f4Title: 'Menu Iniciar Completo',
+        f4Desc: 'Fixados, Recente com Mostrar tudo e caminhos .lnk resolvidos, Todos os apps em Categoria (modal flutuante), Grade ou Lista, Busca em 2 colunas e menu de Energia.',
+        f5Title: 'Explorador com Abas e 8 Modos',
+        f5Desc: 'Navegação por abas, árvore lateral de Pastas Conhecidas, modos de Ícones Extra Grandes (128px) até Detalhes/Blocos/Conteúdo, Lixeira real, painel Detalhes NTFS e Propriedades.',
+        f6Title: 'Runtime Ract Zero Bloat',
+        f6Desc: 'Roda como superfície fullscreen WS_POPUP + HWND_BOTTOM compilada direto em Win32 GDI — sem servidor HTTP local, sem Chromium e com carregamento dinâmico de DLLs.',
+        scopeEyebrow: 'Transparência v0.1.0', scopeTitle: 'O que o Pico11 Shell Faz — e o que Não Faz',
+        scopeSub: 'Expectativas claras antes de substituir o explorer.exe. Cada ausência é uma escolha intencional para manter o SO perto de 167 MB.',
+        doTitle: 'Incluído na v0.1.0', notTitle: 'Não Incluído na v0.1.0', scopeLink: 'Ver matriz completa na documentação →',
+        do1: 'Shell fullscreen sem bordas (WS_POPUP + HWND_BOTTOM) substituindo o explorer.exe.',
+        do2: 'Logo oficial do Windows 11 e ícones nativos 64×64 / 128×128, com fallback para ISOs Pico11 enxutas.',
+        do3: 'Menu Iniciar: Fixados, Recente + Mostrar tudo, Todos os apps (Categoria, Grade, Lista), Busca em 2 colunas e Energia.',
+        do4: 'Explorador com abas: 8 modos de exibição, painel Detalhes, caixa GDI a 144 FPS, Drag & Drop animado, Lixeira real e atalhos.',
+        do5: 'Menu de contexto dinâmico do Registro (HKCR) e abertura real pela associação de arquivos do Windows.',
+        do6: 'Configurações (temas, telemetria real de RAM/disco, varreduras Defender, RamTrim) e idioma EN / PT-BR automático.',
+        not1: 'Ícones de bandeja (system tray / Shell_NotifyIcon) de apps de terceiros em segundo plano (Steam, Discord, VPNs).',
+        not2: 'Ícones de atalho desenhados sobre o papel de parede (gerencie a Área de Trabalho pela barra lateral do Explorador).',
+        not3: 'Submenus COM in-process (IContextMenu) de DLLs externas (ex: submenus aninhados do WinRAR/7-Zip) — lê os verbos padrão do Registro.',
+        not4: 'Arrastar e soltar (OLE drag-and-drop) entre o Explorer e janelas externas (ex: soltar arquivo no navegador).',
+        not5: 'Widgets, Copilot, notificações/toasts da Central de Ações, substituição do Alt+Tab ou barra multi-monitor.',
+        benchEyebrow: 'Medição Real', benchTitle: '167 MB de RAM Total no Windows 11 — Ao Vivo',
+        statRam: 'RAM Total do SO no QEMU ao Vivo', statWs: 'Working Set do PicoShell.exe', statWeb: 'Overhead de WebView2 / Electron',
+        proofLabel: 'Captura Real no QEMU — Windows 11 24H2 x64 (1 GB RAM) rodando Pico11 Shell v0.1.0 com Configurações aberto',
+        dlTitle: 'Teste o PicoShell com Segurança',
+        dlDesc: 'Execute Testar-PicoShell.cmd em qualquer Windows 11 para testar o PicoShell em uma janela de preview sem mexer no explorer.exe — ou use-o como shell completo.',
+        dlBtn1: 'Baixar v0.1.0 (.zip)', dlBtn2: 'Compilar do Código',
+        ecoTitle: 'Quer uma ISO enxuta do Windows 11 (~3,39 GB) já com o PicoShell instalado?',
+        ecoDesc: 'Conheça o projeto irmão Pico11 Builder para enxugar qualquer ISO oficial do Windows 11 x64.',
+        ecoBtn: 'Abrir Pico11 Builder →'
+      }
+    };
+    function setLang(lang) {
+      const dict = I18N[lang] || I18N.en;
+      document.documentElement.lang = lang === 'pt' ? 'pt-BR' : 'en';
+      localStorage.setItem('pico11_lang', lang);
+      document.querySelectorAll('[data-i18n]').forEach((el) => {
+        const k = el.getAttribute('data-i18n');
+        if (dict[k]) el.textContent = dict[k];
+      });
+      document.getElementById('btn-en').className = lang === 'en' ? 'rounded-md bg-cyan-400/20 px-2 py-1 text-cyan-300' : 'rounded-md px-2 py-1 text-slate-400 hover:text-white';
+      document.getElementById('btn-pt').className = lang === 'pt' ? 'rounded-md bg-cyan-400/20 px-2 py-1 text-cyan-300' : 'rounded-md px-2 py-1 text-slate-400 hover:text-white';
+    }
+    const qLang = new URLSearchParams(location.search).get('lang');
+    const saved = qLang || localStorage.getItem('pico11_lang') || (navigator.language.toLowerCase().startsWith('pt') ? 'pt' : 'en');
+    setLang(saved === 'pt' ? 'pt' : 'en');
+  </script>
+</body>
+</html>

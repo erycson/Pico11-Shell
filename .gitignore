@@ -1,0 +1,9 @@
+target/
+dist/
+node_modules/
+ui/dist/
+PicoShell.exe
+deploy-bin/
+*.log
+*.tmp
+*.ppm

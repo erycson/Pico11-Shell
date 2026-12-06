@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect width="64" height="64" rx="14" fill="#090b0f"/>
+  <!-- Isometric Pico11 P (Shell Cyan Variant) -->
+  <path d="M16 14L27 8L27 25L41 31L41 40L27 46L27 56L16 50V14Z" fill="#22d3ee" fill-opacity="0.16" stroke="#22d3ee" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M16 14L25 18.5V43.5L16 49V14Z" fill="#22d3ee"/>
+  <path d="M27 8L40 14.5V25L27 19V8Z" fill="#38bdf8"/>
+  <path d="M42 15.5L51 20V35.5L42 40V15.5Z" fill="#0ea5e9"/>
+  <path d="M27 33L40 27.5V38L27 43.5V33Z" fill="#22d3ee"/>
+  <!-- Tiny 4-pane Shell glint -->
+  <path d="M44 19.5L46.8 20.8V23.4L44 22.1V19.5ZM47.6 21.2L50 22.3V24.9L47.6 23.8V21.2Z" fill="#e0f2fe" fill-opacity="0.9"/>
+</svg>

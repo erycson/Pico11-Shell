@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="en" class="dark scroll-smooth">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark" />
+  <title>Pico11 Shell Documentation — Architecture, Shortcuts, Native API &amp; Scope</title>
+  <meta name="description" content="Official documentation for Pico11 Shell v0.1.0: borderless Win32 GDI desktop shell, 144 FPS File Explorer, dynamic Registry context menus, native Rust commands, and v0.1.0 scope." />
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg" />
+  <link rel="canonical" href="https://erycson.github.io/pico11-shell/docs.html" />
+  <link rel="alternate" hreflang="en" href="https://erycson.github.io/pico11-shell/docs.html?lang=en" />
+  <link rel="alternate" hreflang="pt-BR" href="https://erycson.github.io/pico11-shell/docs.html?lang=pt" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
+            display: ['"Space Grotesk"', '"Plus Jakarta Sans"', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    :root {
+      color-scheme: dark;
+      --accent: #22d3ee;
+      --scrollbar-thumb: #2b3545;
+      --scrollbar-track: #080a0f;
+      accent-color: var(--accent);
+      scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+    }
+    @supports not (scrollbar-color: auto) {
+      ::-webkit-scrollbar { width: 10px; height: 10px; }
+      ::-webkit-scrollbar-track { background: var(--scrollbar-track); }
+      ::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: 999px; }
+    }
+    body { background: #080a0f; color: #e2e8f0; }
+    .doc-section { scroll-margin-top: 84px; }
+    /* Native CSS scrollspy + IntersectionObserver fallback */
+    .toc-nav { scroll-target-group: auto; }
+    .toc-nav a {
+      display: block;
+      padding: 4px 0 4px 12px;
+      border-inline-start: 2px solid transparent;
+      margin-inline-start: -1px;
+      transition: color 150ms, border-color 150ms;
+    }
+    .toc-nav a:is(:target-current, .target-current) {
+      color: #67e8f9;
+      border-inline-start-color: #22d3ee;
+      font-weight: 600;
+    }
+    /* Responsive container-query tables */
+    .table-wrap {
+      overflow-x: auto;
+      container-type: inline-size;
+      border-radius: 0.75rem;
+      border: 1px solid rgba(255, 255, 255, 0.09);
+    }
+    .table-wrap table { width: 100%; border-collapse: separate; border-spacing: 0; }
+    .table-wrap thead th { position: sticky; top: 0; background: #121723; z-index: 1; }
+    @container (width < 520px) {
+      .table-wrap table, .table-wrap tbody, .table-wrap tr, .table-wrap th, .table-wrap td { display: block; }
+      .table-wrap thead { display: none; }
+      .table-wrap tr { padding: 12px; border-bottom: 1px solid rgba(255,255,255,0.08); }
+      .table-wrap th, .table-wrap td { padding: 4px 0 !important; border: 0 !important; }
+    }
+    :focus-visible { outline: 2px solid #22d3ee; outline-offset: 2px; border-radius: 6px; }
+  </style>
+</head>
+<body class="font-sans antialiased selection:bg-cyan-400/25 selection:text-cyan-100">
+
+  <!-- Top Docs Header -->
+  <header class="sticky top-0 z-50 h-16 border-b border-white/[0.08] bg-[#080a0f]/85 backdrop-blur-xl">
+    <div class="mx-auto flex h-full max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6">
+      <div class="flex items-center gap-3 shrink-0">
+        <a href="index.html" class="flex items-center gap-2.5">
+          <svg class="h-7 w-7" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+            <path d="M16 14L27 8L27 25L41 31L41 40L27 46L27 56L16 50V14Z" fill="#22d3ee" fill-opacity="0.16" stroke="#22d3ee" stroke-width="2" stroke-linejoin="round"/>
+            <path d="M16 14L25 18.5V43.5L16 49V14Z" fill="#22d3ee"/>
+            <path d="M27 8L40 14.5V25L27 19V8Z" fill="#38bdf8"/>
+            <path d="M42 15.5L51 20V35.5L42 40V15.5Z" fill="#0ea5e9"/>
+            <path d="M27 33L40 27.5V38L27 43.5V33Z" fill="#22d3ee"/>
+          </svg>
+          <span class="font-display text-lg font-bold text-white">Pico11 <span class="font-normal text-cyan-400">Shell</span></span>
+        </a>
+        <span class="hidden rounded-md border border-cyan-400/25 bg-cyan-400/10 px-2 py-0.5 font-mono text-[11px] text-cyan-300 sm:inline">Docs • v0.1.0</span>
+      </div>
+
+      <!-- Instant Filter Search -->
+      <div class="mx-4 hidden max-w-md flex-1 md:block">
+        <div class="relative">
+          <input id="doc-search" type="search" oninput="filterDocs(this.value)" placeholder="Filter documentation..." class="w-full rounded-lg border border-white/10 bg-[#101520] py-1.5 pl-9 pr-3 text-sm text-slate-200 placeholder-slate-500 focus:border-cyan-400/60 focus:outline-none" />
+          <svg class="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-3 text-sm shrink-0">
+        <a href="index.html" class="hidden text-slate-400 hover:text-white sm:inline" data-i18n="navHome">Overview</a>
+        <a href="https://erycson.github.io/pico11-builder/docs.html" target="_blank" rel="noopener" class="hidden text-indigo-300/80 hover:text-indigo-200 lg:inline">Builder Docs</a>
+        <a href="https://github.com/erycson/pico11-shell" target="_blank" rel="noopener" class="hidden text-slate-400 hover:text-white sm:inline">GitHub</a>
+        <div class="inline-flex rounded-lg border border-white/10 bg-[#101520] p-0.5 font-mono text-[11px] font-medium">
+          <button type="button" id="btn-en" onclick="setLang('en')" class="rounded-md px-2 py-1 transition">EN</button>
+          <button type="button" id="btn-pt" onclick="setLang('pt')" class="rounded-md px-2 py-1 transition">PT</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <div class="mx-auto flex max-w-[1440px]">
+    <!-- Left Sidebar -->
+    <aside class="sticky top-16 hidden h-[calc(100vh-4rem)] w-64 shrink-0 overflow-y-auto border-r border-white/[0.06] px-4 py-6 lg:block">
+      <nav class="space-y-6 text-sm" aria-label="Documentation sections">
+        <div>
+          <div class="mb-2 px-2 font-mono text-[11px] font-semibold uppercase tracking-wider text-slate-500" data-i18n="grpStart">Getting Started</div>
+          <ul class="space-y-1">
+            <li><a href="#overview" class="block rounded-lg px-2.5 py-1.5 text-slate-300 hover:bg-white/[0.05] hover:text-cyan-300" data-i18n="tocOverview">What is Pico11 Shell?</a></li>
+            <li><a href="#preview-install" class="block rounded-lg px-2.5 py-1.5 text-slate-300 hover:bg-white/[0.05] hover:text-cyan-300" data-i18n="tocInstall">Preview &amp; Deployment</a></li>
+            <li><a href="#architecture" class="block rounded-lg px-2.5 py-1.5 text-slate-300 hover:bg-white/[0.05] hover:text-cyan-300" data-i18n="tocArch">Architecture (Ract GDI)</a></li>
+          </ul>
+        </div>
+        <div>
+          <div class="mb-2 px-2 font-mono text-[11px] font-semibold uppercase tracking-wider text-slate-500" data-i18n="grpShell">Desktop Suite</div>
+          <ul class="space-y-1">
+            <li><a href="#desktop-suite" class="block rounded-lg px-2.5 py-1.5 text-slate-300 hover:bg-white/[0.05] hover:text-cyan-300" data-i18n="tocSuite">Start, Explorer &amp; Settings</a></li>
+            <li><a href="#shortcuts" class="block rounded-lg px-2.5 py-1.5 text-slate-300 hover:bg-white/[0.05] hover:text-cyan-300" data-i18n="tocShortcuts">Keyboard Shortcuts</a></li>
+            <li><a href="#capabilities" class="block rounded-lg px-2.5 py-1.5 text-slate-300 hover:bg-white/[0.05] hover:text-cyan-300" data-i18n="tocCap">What It Does / Doesn't</a></li>
+          </ul>
+        </div>
+        <div>
+          <div class="mb-2 px-2 font-mono text-[11px] font-semibold uppercase tracking-wider text-slate-500" data-i18n="grpDev">Developers</div>
+          <ul class="space-y-1">
+            <li><a href="#native-bridge" class="block rounded-lg px-2.5 py-1.5 text-slate-300 hover:bg-white/[0.05] hover:text-cyan-300" data-i18n="tocBridge">Rust Native Commands</a></li>
+            <li><a href="#build-from-source" class="block rounded-lg px-2.5 py-1.5 text-slate-300 hover:bg-white/[0.05] hover:text-cyan-300" data-i18n="tocBuild">Build from Source</a></li>
+          </ul>
+        </div>
+      </nav>
+    </aside>
+
+    <!-- Main Documentation Body -->
+    <main class="min-w-0 flex-1 px-5 py-10 sm:px-10 lg:px-14">
+      <div class="mx-auto max-w-3xl space-y-14">
+
+        <!-- 1. Overview -->
+        <section id="overview" tabindex="-1" class="doc-section">
+          <div class="inline-flex items-center gap-2 rounded-full border border-cyan-400/25 bg-cyan-400/10 px-3 py-1 font-mono text-xs text-cyan-300">Pico11 Shell • v0.1.0 • MIT</div>
+          <h1 class="mt-4 font-display text-3xl font-bold tracking-tight text-white sm:text-4xl" data-i18n="hOverview">What is Pico11 Shell?</h1>
+          <p class="mt-4 text-base leading-relaxed text-slate-300" data-i18n="pOverview">
+            Pico11 Shell (<code class="font-mono text-sm text-cyan-300">PicoShell.exe</code>) is a standalone native Win32 desktop shell designed to replace Windows 11's heavy <code class="font-mono text-sm text-slate-200">explorer.exe</code> + XAML/UWP stack while keeping total idle OS RAM around 167–175 MB.
+          </p>
+          <div class="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div class="rounded-xl border border-white/10 bg-[#0e131c] p-4">
+              <div class="font-mono text-xs text-cyan-400">MEMORY</div>
+              <div class="mt-1 font-display text-xl font-bold text-white">167 MB</div>
+              <div class="mt-1 text-xs text-slate-400" data-i18n="m1">Total OS RAM in live QEMU VM</div>
+            </div>
+            <div class="rounded-xl border border-white/10 bg-[#0e131c] p-4">
+              <div class="font-mono text-xs text-cyan-400">INPUT</div>
+              <div class="mt-1 font-display text-xl font-bold text-white">144 FPS</div>
+              <div class="mt-1 text-xs text-slate-400" data-i18n="m2">Native Win32 marquee &amp; drag ghost</div>
+            </div>
+            <div class="rounded-xl border border-white/10 bg-[#0e131c] p-4">
+              <div class="font-mono text-xs text-cyan-400">RUNTIME</div>
+              <div class="mt-1 font-display text-xl font-bold text-white">0 WebView</div>
+              <div class="mt-1 text-xs text-slate-400" data-i18n="m3">Pure Ract v0.1.0 Win32 GDI</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. Preview & Deployment -->
+        <section id="preview-install" tabindex="-1" class="doc-section border-t border-white/[0.06] pt-10">
+          <h2 class="font-display text-2xl font-bold text-white" data-i18n="hInstall">Preview &amp; Deployment</h2>
+          <p class="mt-3 text-sm leading-relaxed text-slate-400" data-i18n="pInstall">
+            You can safely test PicoShell inside a regular window on standard Windows 11 before setting it as your system shell:
+          </p>
+          <pre class="mt-4 overflow-x-auto rounded-xl border border-white/10 bg-[#0b0f17] p-4 font-mono text-xs text-cyan-200"><code># 1. Safe preview on your current Windows 11 desktop (keeps explorer.exe)
+.\Testar-PicoShell.cmd
+.\PicoShell.exe --preview
+.\PicoShell.exe --preview-start
+.\PicoShell.exe --preview-settings
+
+# 2. Optional: force UI language (auto-detects OS language by default)
+.\PicoShell.exe --preview --lang=en
+.\PicoShell.exe --preview --lang=pt</code></pre>
+          <div class="mt-4 rounded-xl border border-cyan-400/20 bg-cyan-400/[0.04] p-4 text-xs leading-relaxed text-cyan-100" data-i18n="calloutShell">
+            <strong>Full OS Shell Replacement:</strong> Copy <code class="font-mono">PicoShell.exe</code> to <code class="font-mono">C:\Windows\PicoShell.exe</code> and set <code class="font-mono">HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\Shell</code> to <code class="font-mono">PicoShell.exe</code> — or generate a pre-configured minimal ISO automatically with <a href="https://erycson.github.io/pico11-builder/" target="_blank" class="underline text-cyan-300">Pico11 Builder</a>.
+          </div>
+        </section>
+
+        <!-- 3. Architecture -->
+        <section id="architecture" tabindex="-1" class="doc-section border-t border-white/[0.06] pt-10">
+          <h2 class="font-display text-2xl font-bold text-white" data-i18n="hArch">Architecture (Ract v0.1.0 Win32 GDI)</h2>
+          <p class="mt-3 text-sm leading-relaxed text-slate-400" data-i18n="pArch">
+            PicoShell compiles modular React JSX components (<code class="font-mono text-cyan-300">ui/src/**/*.jsx</code>) and Tailwind CSS v3 into an embedded single-binary bundle executed by <a href="https://github.com/erycson/ract" target="_blank" class="text-cyan-300 underline">Ract v0.1.0</a> directly onto Win32 GDI — with zero Chromium, zero WebView2, and zero local HTTP server.
+          </p>
+          <ul class="mt-4 space-y-2 text-sm text-slate-300 list-disc pl-5">
+            <li data-i18n="arch1"><strong>Borderless Desktop Surface:</strong> enforces <code class="font-mono text-xs text-cyan-300">WS_POPUP | WS_EX_TOOLWINDOW</code> pinned at <code class="font-mono text-xs text-cyan-300">HWND_BOTTOM</code> behind external Win32 apps.</li>
+            <li data-i18n="arch2"><strong>Trimmed OS Resilience:</strong> optional DLLs (<code class="font-mono text-xs text-cyan-300">comctl32</code>, <code class="font-mono text-xs text-cyan-300">msimg32</code>, <code class="font-mono text-xs text-cyan-300">netapi32</code>, <code class="font-mono text-xs text-cyan-300">shlwapi</code>) load dynamically via <code class="font-mono text-xs text-cyan-300">LoadLibraryW</code>, and UWP COM icon calls are skipped when <code class="font-mono text-xs text-cyan-300">SystemApps</code> are absent.</li>
+            <li data-i18n="arch3"><strong>Automatic RAM Maintenance:</strong> periodic <code class="font-mono text-xs text-cyan-300">SetProcessWorkingSetSize</code> + <code class="font-mono text-xs text-cyan-300">RamTrim.exe --once</code> keeps working sets lean.</li>
+          </ul>
+        </section>
+
+        <!-- 4. Desktop Suite -->
+        <section id="desktop-suite" tabindex="-1" class="doc-section border-t border-white/[0.06] pt-10">
+          <h2 class="font-display text-2xl font-bold text-white" data-i18n="hSuite">Desktop Suite — Start, Explorer &amp; Settings</h2>
+          <p class="mt-3 text-sm leading-relaxed text-slate-400" data-i18n="pSuite">
+            Every visual surface is built from native Windows 11 icons (64×64 / 128×128) and real OS APIs:
+          </p>
+          <div class="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <figure class="overflow-hidden rounded-xl border border-white/10 bg-[#0d1117]">
+              <img src="assets/start.png" alt="Pico11 Shell Start Menu" class="block w-full h-auto" loading="lazy" />
+              <figcaption class="border-t border-white/[0.06] px-3 py-2 font-mono text-[11px] text-slate-400">Start Menu — Pinned, Recent &amp; Category Grid</figcaption>
+            </figure>
+            <figure class="overflow-hidden rounded-xl border border-white/10 bg-[#0d1117]">
+              <img src="assets/explorer.png" alt="Pico11 Shell File Explorer" class="block w-full h-auto" loading="lazy" />
+              <figcaption class="border-t border-white/[0.06] px-3 py-2 font-mono text-[11px] text-slate-400">File Explorer — This PC, Drive Bars &amp; Details Pane</figcaption>
+            </figure>
+            <figure class="overflow-hidden rounded-xl border border-white/10 bg-[#0d1117]">
+              <img src="assets/explorer-ctx.png" alt="Pico11 Shell Dynamic Context Menu" class="block w-full h-auto" loading="lazy" />
+              <figcaption class="border-t border-white/[0.06] px-3 py-2 font-mono text-[11px] text-slate-400">Dynamic HKCR Registry Context Menu</figcaption>
+            </figure>
+            <figure class="overflow-hidden rounded-xl border border-white/10 bg-[#0d1117]">
+              <img src="assets/settings.png" alt="Pico11 Shell Settings" class="block w-full h-auto" loading="lazy" />
+              <figcaption class="border-t border-white/[0.06] px-3 py-2 font-mono text-[11px] text-slate-400">Settings — Live RAM Telemetry &amp; RamTrim</figcaption>
+            </figure>
+          </div>
+        </section>
+
+        <!-- 5. Keyboard Shortcuts -->
+        <section id="shortcuts" tabindex="-1" class="doc-section border-t border-white/[0.06] pt-10">
+          <h2 class="font-display text-2xl font-bold text-white" data-i18n="hShortcuts">Explorer Keyboard &amp; Mouse Shortcuts</h2>
+          <div class="table-wrap mt-5" tabindex="0" role="region" aria-label="Explorer keyboard shortcuts">
+            <table class="text-left text-sm">
+              <thead class="text-xs uppercase text-slate-400">
+                <tr>
+                  <th class="px-4 py-3" data-i18n="thKey">Shortcut</th>
+                  <th class="px-4 py-3" data-i18n="thAction">Action</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-white/[0.06] bg-[#0c1018] text-slate-300">
+                <tr><th scope="row" class="px-4 py-2.5 font-mono text-xs text-cyan-300">Click / Ctrl+Click / Shift+Click</th><td class="px-4 py-2.5">Single, toggle, or contiguous range selection</td></tr>
+                <tr><th scope="row" class="px-4 py-2.5 font-mono text-xs text-cyan-300">Drag on Empty Space</th><td class="px-4 py-2.5">144 FPS native Win32 GDI marquee selection box</td></tr>
+                <tr><th scope="row" class="px-4 py-2.5 font-mono text-xs text-cyan-300">Drag Selected Item(s)</th><td class="px-4 py-2.5">Animated Drag &amp; Drop Ghost Card into folders, sidebar, or Recycle Bin</td></tr>
+                <tr><th scope="row" class="px-4 py-2.5 font-mono text-xs text-cyan-300">Double-Click / Enter</th><td class="px-4 py-2.5">Enter folder or launch file with registered Windows handler</td></tr>
+                <tr><th scope="row" class="px-4 py-2.5 font-mono text-xs text-cyan-300">Ctrl+A / C / X / V / Z</th><td class="px-4 py-2.5">Select all, Copy, Cut, Paste, Undo last file operation</td></tr>
+                <tr><th scope="row" class="px-4 py-2.5 font-mono text-xs text-cyan-300">Delete / Shift+Delete</th><td class="px-4 py-2.5">Move to Windows Recycle Bin (<code class="font-mono text-xs">FOF_ALLOWUNDO</code>) / Permanent delete</td></tr>
+                <tr><th scope="row" class="px-4 py-2.5 font-mono text-xs text-cyan-300">F2 / F5 / Backspace / Alt+Left</th><td class="px-4 py-2.5">Inline Rename / Refresh / Up one level / Back in tab history</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- 6. What It Does / Does Not Do -->
+        <section id="capabilities" tabindex="-1" class="doc-section border-t border-white/[0.06] pt-10">
+          <h2 class="font-display text-2xl font-bold text-white" data-i18n="hCap">What Pico11 Shell Does &amp; Does Not Do (v0.1.0)</h2>
+          <p class="mt-3 text-sm leading-relaxed text-slate-400" data-i18n="pCap">
+            Honest breakdown of ready features and current v0.1.0 limitations for <code class="font-mono text-cyan-300">PicoShell.exe</code>:
+          </p>
+          <div class="mt-5 grid grid-cols-1 gap-5 sm:grid-cols-2">
+            <div class="rounded-xl border border-emerald-400/20 bg-[#0b1315] p-5">
+              <div class="font-display text-sm font-semibold text-emerald-300" data-i18n="capDoTitle">What it does (Included in v0.1.0)</div>
+              <ul class="mt-3 list-disc space-y-2 pl-4 text-xs leading-relaxed text-slate-300">
+                <li data-i18n="capDo1">Replaces explorer.exe as a borderless fullscreen shell (WS_POPUP + HWND_BOTTOM) with ~167 MB idle OS RAM.</li>
+                <li data-i18n="capDo2">Extracts real official Windows 11 64×64 / 128×128 icons and Start logo with fallback for stripped Pico11 ISOs.</li>
+                <li data-i18n="capDo3">Start Menu with Pinned, Recent + Show All, All Apps (Category modal, Grid, List), 2-col instant Search, and Power actions.</li>
+                <li data-i18n="capDo4">Tabbed File Explorer with 8 view modes, Details pane, Known Folder tree, 144 FPS GDI marquee multi-select, animated Drag &amp; Drop Ghost, Recycle Bin Delete, and keyboard shortcuts.</li>
+                <li data-i18n="capDo5">Dynamic Windows Registry right-click context menu reading real installed app verbs &amp; icons from HKCR + file handler resolution.</li>
+                <li data-i18n="capDo6">Settings app (themes, real telemetry, Defender scans, RamTrim) + automatic EN / PT-BR OS language detection.</li>
+              </ul>
+            </div>
+            <div class="rounded-xl border border-amber-400/20 bg-[#14100b] p-5">
+              <div class="font-display text-sm font-semibold text-amber-300" data-i18n="capNotTitle">What it does NOT do (v0.1.0 Limitations)</div>
+              <ul class="mt-3 list-disc space-y-2 pl-4 text-xs leading-relaxed text-slate-300">
+                <li data-i18n="capNot1">Does not host third-party system tray icons (Shell_NotifyIcon) from background apps yet.</li>
+                <li data-i18n="capNot2">Does not render shortcut icons on the desktop wallpaper (manage Desktop via Explorer's sidebar).</li>
+                <li data-i18n="capNot3">Does not load in-process COM IContextMenu DLL cascading submenus (e.g. nested WinRAR/7-Zip extensions) — reads standard Registry verbs directly.</li>
+                <li data-i18n="capNot4">Does not support cross-window OLE drag-and-drop into external Win32 or browser windows yet.</li>
+                <li data-i18n="capNot5">Does not include Widgets, Copilot, Action Center toast flyouts, Alt+Tab replacement, or multi-monitor taskbars.</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <!-- 7. Rust Native Commands -->
+        <section id="native-bridge" tabindex="-1" class="doc-section border-t border-white/[0.06] pt-10">
+          <h2 class="font-display text-2xl font-bold text-white" data-i18n="hBridge">Rust Native Commands (<code class="font-mono text-cyan-300">Ract.invoke</code>)</h2>
+          <p class="mt-3 text-sm text-slate-400" data-i18n="pBridge">React UI components invoke native Rust WinAPI functions directly in memory (zero HTTP server):</p>
+          <div class="table-wrap mt-5" tabindex="0" role="region" aria-label="Rust native commands">
+            <table class="text-left text-sm">
+              <thead class="text-xs uppercase text-slate-400">
+                <tr>
+                  <th class="px-4 py-3">Command</th>
+                  <th class="px-4 py-3" data-i18n="thDesc">Description</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-white/[0.06] bg-[#0c1018] text-slate-300">
+                <tr><th scope="row" class="px-4 py-2.5 font-mono text-xs text-cyan-300">sysinfo / sys_stats</th><td class="px-4 py-2.5">GlobalMemoryStatusEx, K32GetProcessMemoryInfo, drives, user/host, Edge &amp; Defender presence, plus 80-byte clock/RAM tick.</td></tr>
+                <tr><th scope="row" class="px-4 py-2.5 font-mono text-xs text-cyan-300">installed_apps</th><td class="px-4 py-2.5">Scans Windows Start Menu shortcuts (.lnk) + native system utilities with cached 64×64 native shell icons.</td></tr>
+                <tr><th scope="row" class="px-4 py-2.5 font-mono text-xs text-cyan-300">recent_files</th><td class="px-4 py-2.5">Returns recently opened/modified files with resolved .lnk target folders for Start Menu Recent &amp; Show All.</td></tr>
+                <tr><th scope="row" class="px-4 py-2.5 font-mono text-xs text-cyan-300">fs_list / fs_mkdir / fs_rename / fs_copy / fs_move / fs_delete</th><td class="px-4 py-2.5">Native filesystem engine with deduplicated iconMap, Recycle Bin support (SHFileOperationW), and Properties dialog.</td></tr>
+                <tr><th scope="row" class="px-4 py-2.5 font-mono text-xs text-cyan-300">shell_context_menu / shell_exec_verb</th><td class="px-4 py-2.5">Queries HKCR Registry verbs, icons, and registered file handlers (AssocQueryStringW) and executes them natively.</td></tr>
+                <tr><th scope="row" class="px-4 py-2.5 font-mono text-xs text-cyan-300">poll_native_events / sync_explorer_layout</th><td class="px-4 py-2.5">Bridges the 144 FPS Win32 input hook (marquee, drag &amp; drop ghost, shortcuts, live DPI hit-testing) with React state.</td></tr>
+                <tr><th scope="row" class="px-4 py-2.5 font-mono text-xs text-cyan-300">launch</th><td class="px-4 py-2.5">Spawns apps, Defender scans, RamTrim, ncpa.cpl, sndvol.exe, LockWorkStation, restart, shutdown.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- 8. Build from Source -->
+        <section id="build-from-source" tabindex="-1" class="doc-section border-t border-white/[0.06] pt-10">
+          <h2 class="font-display text-2xl font-bold text-white" data-i18n="hBuild">Build from Source</h2>
+          <pre class="mt-4 overflow-x-auto rounded-xl border border-white/10 bg-[#0b0f17] p-4 font-mono text-xs text-slate-200"><code># 1. Bundle modular React JSX (ui/src/**/*.jsx) + Tailwind CSS v3
+npm install
+npm run build:ui
+
+# 2. Compile native Win32 GDI binary with Ract v0.1.0
+$env:RUSTFLAGS = "-C link-arg=/STACK:16777216"
+cargo build --release --no-default-features --features backend-win32-gdi</code></pre>
+        </section>
+
+      </div>
+    </main>
+
+    <!-- Right On-This-Page Scrollspy TOC -->
+    <aside class="sticky top-16 hidden h-[calc(100vh-4rem)] w-56 shrink-0 px-4 py-8 xl:block">
+      <div class="mb-3 font-mono text-[11px] font-semibold uppercase tracking-wider text-slate-500" data-i18n="onThisPage">On this page</div>
+      <nav class="toc-nav space-y-1 border-l border-white/[0.08] text-xs text-slate-400" aria-label="On this page">
+        <a href="#overview" data-i18n="tocOverview">What is Pico11 Shell?</a>
+        <a href="#preview-install" data-i18n="tocInstall">Preview &amp; Deployment</a>
+        <a href="#architecture" data-i18n="tocArch">Architecture (Ract GDI)</a>
+        <a href="#desktop-suite" data-i18n="tocSuite">Start, Explorer &amp; Settings</a>
+        <a href="#shortcuts" data-i18n="tocShortcuts">Keyboard Shortcuts</a>
+        <a href="#capabilities" data-i18n="tocCap">What It Does / Doesn't</a>
+        <a href="#native-bridge" data-i18n="tocBridge">Rust Native Commands</a>
+        <a href="#build-from-source" data-i18n="tocBuild">Build from Source</a>
+      </nav>
+    </aside>
+  </div>
+
+  <script>
+    // Scrollspy: native scroll-target-group + IntersectionObserver fallback
+    const tocLinks = Array.from(document.querySelectorAll('.toc-nav a'));
+    if (CSS.supports('scroll-target-group: auto')) {
+      const syncAria = () => {
+        const cur = document.querySelector('.toc-nav a:target-current');
+        tocLinks.forEach((a) => a.setAttribute('aria-current', a === cur ? 'true' : 'false'));
+      };
+      syncAria();
+      document.addEventListener('scrollend', syncAria);
+    } else {
+      const sections = document.querySelectorAll('main section[id]');
+      const obs = new IntersectionObserver((entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            const id = '#' + entry.target.id;
+            tocLinks.forEach((a) => {
+              const active = a.getAttribute('href') === id;
+              a.classList.toggle('target-current', active);
+              a.setAttribute('aria-current', active ? 'true' : 'false');
+            });
+          }
+        });
+      }, { rootMargin: '-20% 0px -65% 0px' });
+      sections.forEach((s) => obs.observe(s));
+    }
+
+    const I18N = {
+      en: {
+        navHome: 'Overview', grpStart: 'Getting Started', grpShell: 'Desktop Suite', grpDev: 'Developers', onThisPage: 'On this page',
+        tocOverview: 'What is Pico11 Shell?', tocInstall: 'Preview & Deployment', tocArch: 'Architecture (Ract GDI)',
+        tocSuite: 'Start, Explorer & Settings', tocShortcuts: 'Keyboard Shortcuts', tocCap: "What It Does / Doesn't",
+        tocBridge: 'Rust Native Commands', tocBuild: 'Build from Source',
+        hOverview: 'What is Pico11 Shell?',
+        pOverview: 'Pico11 Shell (PicoShell.exe) is a standalone native Win32 desktop shell designed to replace Windows 11 heavy explorer.exe + XAML/UWP stack while keeping total idle OS RAM around 167–175 MB.',
+        m1: 'Total OS RAM in live QEMU VM', m2: 'Native Win32 marquee & drag ghost', m3: 'Pure Ract v0.1.0 Win32 GDI',
+        hInstall: 'Preview & Deployment', pInstall: 'You can safely test PicoShell inside a regular window on standard Windows 11 before setting it as your system shell:',
+        calloutShell: 'Full OS Shell Replacement: Copy PicoShell.exe to C:\\Windows\\PicoShell.exe and set HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\\Shell to PicoShell.exe — or generate a pre-configured minimal ISO automatically with Pico11 Builder.',
+        hArch: 'Architecture (Ract v0.1.0 Win32 GDI)',
+        pArch: 'PicoShell compiles modular React JSX components (ui/src/**/*.jsx) and Tailwind CSS v3 into a single binary executed by Ract v0.1.0 directly onto Win32 GDI — zero Chromium, zero WebView2, zero local HTTP server.',
+        arch1: 'Borderless Desktop Surface: enforces WS_POPUP | WS_EX_TOOLWINDOW pinned at HWND_BOTTOM behind external Win32 apps.',
+        arch2: 'Trimmed OS Resilience: optional DLLs (comctl32, msimg32, netapi32, shlwapi) load dynamically via LoadLibraryW, and UWP COM icon calls are skipped when SystemApps are absent.',
+        arch3: 'Automatic RAM Maintenance: periodic SetProcessWorkingSetSize + RamTrim.exe --once keeps working sets lean.',
+        hSuite: 'Desktop Suite — Start, Explorer & Settings', pSuite: 'Every visual surface uses official Windows 11 icons (64×64 / 128×128) and real OS APIs:',
+        hShortcuts: 'Explorer Keyboard & Mouse Shortcuts', thKey: 'Shortcut', thAction: 'Action',
+        hCap: 'What Pico11 Shell Does & Does Not Do (v0.1.0)', pCap: 'Honest breakdown of ready features and current v0.1.0 limitations for PicoShell.exe:',
+        capDoTitle: 'What it does (Included in v0.1.0)',
+        capDo1: 'Replaces explorer.exe as a borderless fullscreen shell (WS_POPUP + HWND_BOTTOM) with ~167 MB idle OS RAM.',
+        capDo2: 'Extracts real official Windows 11 64×64 / 128×128 icons and Start logo with fallback for stripped Pico11 ISOs.',
+        capDo3: 'Start Menu with Pinned, Recent + Show All, All Apps (Category modal, Grid, List), 2-col instant Search, and Power actions.',
+        capDo4: 'Tabbed File Explorer with 8 view modes, Details pane, Known Folder tree, 144 FPS GDI marquee multi-select, animated Drag & Drop Ghost, Recycle Bin Delete, and keyboard shortcuts.',
+        capDo5: 'Dynamic Windows Registry right-click context menu reading real installed app verbs & icons from HKCR + file handler resolution.',
+        capDo6: 'Settings app (themes, real telemetry, Defender scans, RamTrim) + automatic EN / PT-BR OS language detection.',
+        capNotTitle: 'What it does NOT do (v0.1.0 Limitations)',
+        capNot1: 'Does not host third-party system tray icons (Shell_NotifyIcon) from background apps yet.',
+        capNot2: "Does not render shortcut icons on the desktop wallpaper (manage Desktop via Explorer's sidebar).",
+        capNot3: 'Does not load in-process COM IContextMenu DLL cascading submenus (e.g. nested WinRAR/7-Zip extensions) — reads standard Registry verbs directly.',
+        capNot4: 'Does not support cross-window OLE drag-and-drop into external Win32 or browser windows yet.',
+        capNot5: 'Does not include Widgets, Copilot, Action Center toast flyouts, Alt+Tab replacement, or multi-monitor taskbars.',
+        hBridge: 'Rust Native Commands (Ract.invoke)', pBridge: 'React UI components invoke native Rust WinAPI functions directly in memory (zero HTTP server):',
+        thDesc: 'Description', hBuild: 'Build from Source'
+      },
+      pt: {
+        navHome: 'Visão Geral', grpStart: 'Começando', grpShell: 'Ambiente Desktop', grpDev: 'Desenvolvedores', onThisPage: 'Nesta página',
+        tocOverview: 'O que é o Pico11 Shell?', tocInstall: 'Preview e Instalação', tocArch: 'Arquitetura (Ract GDI)',
+        tocSuite: 'Iniciar, Explorer e Config.', tocShortcuts: 'Atalhos de Teclado', tocCap: 'O que faz / Não faz',
+        tocBridge: 'Comandos Nativos Rust', tocBuild: 'Compilar do Código',
+        hOverview: 'O que é o Pico11 Shell?',
+        pOverview: 'O Pico11 Shell (PicoShell.exe) é um shell desktop nativo Win32 independente feito para substituir o pesado explorer.exe + XAML/UWP do Windows 11 mantendo a RAM total do SO em idle por volta de 167–175 MB.',
+        m1: 'RAM total do SO no QEMU ao vivo', m2: 'Caixa de seleção e Drag & Drop nativos', m3: 'Puro Ract v0.1.0 Win32 GDI',
+        hInstall: 'Preview e Instalação', pInstall: 'Você pode testar o PicoShell com segurança em uma janela comum no Windows 11 antes de defini-lo como shell do sistema:',
+        calloutShell: 'Substituição completa do Shell: Copie PicoShell.exe para C:\\Windows\\PicoShell.exe e defina HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\\Shell como PicoShell.exe — ou gere uma ISO enxuta já configurada com o Pico11 Builder.',
+        hArch: 'Arquitetura (Ract v0.1.0 Win32 GDI)',
+        pArch: 'O PicoShell compila componentes React JSX modulares (ui/src/**/*.jsx) e Tailwind CSS v3 em um único executável rodando sobre o Ract v0.1.0 direto em Win32 GDI — zero Chromium, zero WebView2 e zero servidor HTTP local.',
+        arch1: 'Superfície Desktop sem Bordas: aplica WS_POPUP | WS_EX_TOOLWINDOW fixada em HWND_BOTTOM atrás dos aplicativos Win32 externos.',
+        arch2: 'Resiliência em SOs Enxutos: DLLs opcionais (comctl32, msimg32, netapi32, shlwapi) carregam dinamicamente via LoadLibraryW e chamadas COM UWP são ignoradas quando SystemApps foi removido.',
+        arch3: 'Manutenção Automática de RAM: loop periódico de SetProcessWorkingSetSize + RamTrim.exe --once mantém os working sets reduzidos.',
+        hSuite: 'Ambiente Desktop — Iniciar, Explorer e Configurações', pSuite: 'Todas as telas usam ícones oficiais do Windows 11 (64×64 / 128×128) e APIs reais do sistema:',
+        hShortcuts: 'Atalhos de Teclado e Mouse no Explorer', thKey: 'Atalho', thAction: 'Ação',
+        hCap: 'O que o Pico11 Shell Faz e o que NÃO Faz (v0.1.0)', pCap: 'Resumo transparente dos recursos prontos e das limitações atuais da versão v0.1.0 no PicoShell.exe:',
+        capDoTitle: 'O que faz (Incluído na v0.1.0)',
+        capDo1: 'Substitui o explorer.exe como shell fullscreen sem bordas (WS_POPUP + HWND_BOTTOM) com ~167 MB de RAM total em idle.',
+        capDo2: 'Extrai ícones oficiais do Windows 11 em 64×64 / 128×128 e logo oficial do Iniciar, com fallback para ISOs Pico11 enxutas.',
+        capDo3: 'Menu Iniciar completo: Fixados, Recente + Mostrar tudo, Todos os apps (Categoria com modal, Grade e Lista), Busca em 2 colunas e Energia.',
+        capDo4: 'Explorador com abas, 8 modos de visualização, painel Detalhes, árvore de pastas conhecidas, seleção múltipla + caixa GDI a 144 FPS, Drag & Drop com card animado, Lixeira real e atalhos de teclado.',
+        capDo5: 'Menu de contexto dinâmico lido direto do Registro do Windows (HKCR) com ícones reais e associação de programas (VS Code, Git, Editar, Admin, Defender).',
+        capDo6: 'App Configurações (temas, telemetria real de RAM/disco, varreduras Defender, RamTrim) e detecção automática de idioma EN / PT-BR.',
+        capNotTitle: 'O que NÃO faz (Limitações da v0.1.0)',
+        capNot1: 'Ainda não hospeda ícones de bandeja (system tray / Shell_NotifyIcon) de aplicativos de terceiros em segundo plano.',
+        capNot2: 'Não renderiza ícones de atalho sobre o papel de parede (gerencie a Área de Trabalho pela barra lateral do Explorador).',
+        capNot3: 'Não carrega submenus COM in-process (IContextMenu) de DLLs externas (ex: submenus aninhados do WinRAR/7-Zip) — lê os verbos padrão do Registro.',
+        capNot4: 'Ainda não suporta arrastar e soltar (OLE drag-and-drop) para janelas externas (ex: soltar arquivo no navegador).',
+        capNot5: 'Não inclui Widgets, Copilot, central de notificações/toasts, substituição do Alt+Tab nem barra multi-monitor.',
+        hBridge: 'Comandos Nativos Rust (Ract.invoke)', pBridge: 'Os componentes React chamam funções WinAPI nativas em Rust direto na memória (sem servidor HTTP local):',
+        thDesc: 'Descrição', hBuild: 'Compilar do Código-Fonte'
+      }
+    };
+    function setLang(lang) {
+      const dict = I18N[lang] || I18N.en;
+      document.documentElement.lang = lang === 'pt' ? 'pt-BR' : 'en';
+      localStorage.setItem('pico11_lang', lang);
+      document.querySelectorAll('[data-i18n]').forEach((el) => {
+        const k = el.getAttribute('data-i18n');
+        if (dict[k]) el.textContent = dict[k];
+      });
+      document.getElementById('doc-search').placeholder = lang === 'pt' ? 'Filtrar documentação...' : 'Filter documentation...';
+      document.getElementById('btn-en').className = lang === 'en' ? 'rounded-md bg-cyan-400/20 px-2 py-1 text-cyan-300' : 'rounded-md px-2 py-1 text-slate-400 hover:text-white';
+      document.getElementById('btn-pt').className = lang === 'pt' ? 'rounded-md bg-cyan-400/20 px-2 py-1 text-cyan-300' : 'rounded-md px-2 py-1 text-slate-400 hover:text-white';
+    }
+    function filterDocs(q) {
+      const term = (q || '').trim().toLowerCase();
+      document.querySelectorAll('.doc-section').forEach((sec) => {
+        sec.style.display = !term || sec.textContent.toLowerCase().includes(term) ? '' : 'none';
+      });
+    }
+    const qLang = new URLSearchParams(location.search).get('lang');
+    const saved = qLang || localStorage.getItem('pico11_lang') || (navigator.language.toLowerCase().startsWith('pt') ? 'pt' : 'en');
+    setLang(saved === 'pt' ? 'pt' : 'en');
+  </script>
+</body>
+</html>

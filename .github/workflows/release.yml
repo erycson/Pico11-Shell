@@ -1,0 +1,75 @@
+name: Release Pico11 Shell
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Build React JSX & Tailwind CSS
+        run: |
+          npm ci
+          npm run build:ui
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build & Package PicoShell.exe (Ract Win32 GDI)
+        shell: pwsh
+        env:
+          RUSTFLAGS: "-C link-arg=/STACK:16777216"
+          REL_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          cargo build --release --no-default-features --features backend-win32-gdi
+          New-Item -ItemType Directory -Force -Path dist\pkg | Out-Null
+          Copy-Item target\release\pico11-shell.exe dist\PicoShell.exe -Force
+          Copy-Item dist\PicoShell.exe, Testar-PicoShell.cmd, LICENSE, README.md, CHANGELOG.md dist\pkg\ -Force
+          $zipName = "pico11-shell-$env:REL_TAG-win-x64.zip"
+          Compress-Archive -Path dist\pkg\* -DestinationPath "dist\$zipName" -Force
+          Remove-Item dist\pkg -Recurse -Force
+
+      - name: Compute SHA256 Checksums
+        shell: pwsh
+        run: |
+          Get-ChildItem dist -File | Sort-Object Name | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$h  $($_.Name)"
+          } | Set-Content dist\SHA256SUMS.txt -Encoding ASCII
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: "Pico11 Shell ${{ inputs.tag || github.ref_name }}"
+          body_path: CHANGELOG.md
+          prerelease: ${{ contains(inputs.tag || github.ref_name, '-rc') || contains(inputs.tag || github.ref_name, '-alpha') || contains(inputs.tag || github.ref_name, '-beta') }}
+          files: |
+            dist/PicoShell.exe
+            dist/pico11-shell-*-win-x64.zip
+            dist/SHA256SUMS.txt
