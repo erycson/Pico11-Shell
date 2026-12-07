@@ -1,5 +1,6 @@
 use std::fs;
 use std::os::windows::ffi::OsStrExt;
+use std::os::windows::fs::FileTypeExt;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -984,18 +985,52 @@ fn handle_fs_list(body: &str) -> String {
     )
 }
 
-fn copy_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
-    if src.is_dir() {
+/// Copies `src` to `dst` and returns the number of folder links it skipped.
+///
+/// Does not enter folder symlinks or junctions. A link that points to one of its
+/// parent folders would make the copy recurse until the disk is full or the stack
+/// overflows. File symlinks are copied as the content of their target.
+fn copy_recursive(src: &Path, dst: &Path) -> std::io::Result<usize> {
+    let ft = fs::symlink_metadata(src)?.file_type();
+    if ft.is_symlink_dir() {
+        return Ok(1);
+    }
+    if ft.is_dir() {
         fs::create_dir_all(dst)?;
+        let mut skipped = 0usize;
         for entry in fs::read_dir(src)? {
             let entry = entry?;
-            copy_recursive(&entry.path(), &dst.join(entry.file_name()))?;
+            skipped += copy_recursive(&entry.path(), &dst.join(entry.file_name()))?;
         }
-        Ok(())
+        Ok(skipped)
     } else {
         fs::copy(src, dst)?;
-        Ok(())
+        Ok(0)
     }
+}
+
+/// Moves `src` to `dst`. If a rename is not possible (for example across drives),
+/// copies and then deletes the source. Keeps the source if the copy skipped a
+/// folder link, because deleting the source would also delete that link.
+fn move_path(src: &Path, dst: &Path) -> std::io::Result<()> {
+    if fs::rename(src, dst).is_ok() {
+        return Ok(());
+    }
+    let skipped = copy_recursive(src, dst)?;
+    if skipped > 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Other,
+            format!("{} link(s) de pasta nao copiado(s); origem mantida em {}", skipped, src.display()),
+        ));
+    }
+    if src.is_dir() { fs::remove_dir_all(src) } else { fs::remove_file(src) }
+}
+
+/// True if `dst` is `src` or a folder inside `src`. Windows paths do not depend on case.
+fn is_same_or_inside(dst: &Path, src: &Path) -> bool {
+    let s = src.to_string_lossy().trim_end_matches(['\\', '/']).to_lowercase();
+    let d = dst.to_string_lossy().to_lowercase();
+    d == s || d.starts_with(&format!("{}\\", s)) || d.starts_with(&format!("{}/", s))
 }
 
 fn unique_dest(dir: &Path, name: &str) -> PathBuf {
@@ -1115,21 +1150,19 @@ fn handle_fs_action(action: &str, body: &str) -> String {
                 Err("Destino ou itens invalidos".to_string())
             } else {
                 let mut count = 0usize;
+                let mut skipped_links = 0usize;
                 let mut last_err = String::new();
                 for p in paths {
                     let src = PathBuf::from(&p);
-                    if src == dst_dir || dst_dir.starts_with(&src) {
+                    if is_same_or_inside(&dst_dir, &src) {
                         continue;
                     }
                     let base = src.file_name().and_then(|s| s.to_str()).unwrap_or("item");
                     let dst = unique_dest(&dst_dir, base);
                     let r = if action == "move_many" {
-                        fs::rename(&src, &dst).or_else(|_| {
-                            copy_recursive(&src, &dst)?;
-                            if src.is_dir() { fs::remove_dir_all(&src) } else { fs::remove_file(&src) }
-                        })
+                        move_path(&src, &dst)
                     } else {
-                        copy_recursive(&src, &dst)
+                        copy_recursive(&src, &dst).map(|n| skipped_links += n)
                     };
                     match r {
                         Ok(_) => count += 1,
@@ -1137,11 +1170,17 @@ fn handle_fs_action(action: &str, body: &str) -> String {
                     }
                 }
                 if count > 0 {
+                    let links_note = if skipped_links > 0 {
+                        format!(" ({} link(s) de pasta ignorado(s))", skipped_links)
+                    } else {
+                        String::new()
+                    };
                     Ok(format!(
-                        "{}: {} {}",
+                        "{}: {} {}{}",
                         if action == "move_many" { "Movido" } else { "Copiado" },
                         count,
-                        if count == 1 { "item" } else { "itens" }
+                        if count == 1 { "item" } else { "itens" },
+                        links_note
                     ))
                 } else {
                     Err(if last_err.is_empty() { "Nenhum item alterado".to_string() } else { last_err })
@@ -1204,12 +1243,10 @@ fn handle_fs_action(action: &str, body: &str) -> String {
             let dst_dir = PathBuf::from(json_get_str(body, "dstDir"));
             let base = src.file_name().and_then(|s| s.to_str()).unwrap_or("item");
             let dst = unique_dest(&dst_dir, base);
-            if action == "move" {
-                fs::rename(&src, &dst)
-                    .or_else(|_| {
-                        copy_recursive(&src, &dst)?;
-                        if src.is_dir() { fs::remove_dir_all(&src) } else { fs::remove_file(&src) }
-                    })
+            if is_same_or_inside(&dst_dir, &src) {
+                Err("Destino esta dentro da origem".to_string())
+            } else if action == "move" {
+                move_path(&src, &dst)
                     .map(|_| format!("Movido: {}", base))
                     .map_err(|e| e.to_string())
             } else {
