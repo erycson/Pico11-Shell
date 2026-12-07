@@ -1677,7 +1677,7 @@ pub fn register_commands(engine: &mut JsEngine) {
 }
 
 #[cfg(test)]
-mod tests {
+mod delete_tests {
     use super::*;
 
     #[test]
