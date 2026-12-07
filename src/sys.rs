@@ -1238,6 +1238,15 @@ fn spawn_detached(exe: &str, args: &[&str], hidden: bool) {
     let _ = cmd.spawn();
 }
 
+fn spawn_in_dir(exe: &str, args: &[&str], dir: &str) {
+    let mut cmd = Command::new(exe);
+    cmd.args(args);
+    if !dir.is_empty() && Path::new(dir).is_dir() {
+        cmd.current_dir(dir);
+    }
+    let _ = cmd.spawn();
+}
+
 fn shell_execute_open(uri: &str) {
     let op = icons::to_wide("open");
     let file = icons::to_wide(uri);
@@ -1288,22 +1297,11 @@ fn handle_launch(body: &str) -> String {
         }
         "chrome" => spawn_detached(r"C:\Program Files\Google\Chrome\Application\chrome.exe", &[], false),
         "edge" => spawn_detached(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", &["--no-first-run"], false),
-        "cmd" => {
-            if target.is_empty() {
-                spawn_detached("cmd.exe", &[], false);
-            } else {
-                let cd = format!("cd /d \"{}\"", target);
-                spawn_detached("cmd.exe", &["/K", &cd], false);
-            }
-        }
-        "powershell" => {
-            if target.is_empty() {
-                spawn_detached("powershell.exe", &[], false);
-            } else {
-                let cd = format!("Set-Location -LiteralPath '{}'", target);
-                spawn_detached("powershell.exe", &["-NoExit", "-Command", &cd], false);
-            }
-        }
+        // Start the console in the folder as its working directory. Do not put the
+        // folder path into a command string: a folder name can contain ' ; & or %,
+        // which cmd.exe and PowerShell then parse as syntax.
+        "cmd" => spawn_in_dir("cmd.exe", &[], &target),
+        "powershell" => spawn_in_dir("powershell.exe", &["-NoExit"], &target),
         "taskmgr" => spawn_detached("taskmgr.exe", &[], false),
         "notepad" => spawn_detached("notepad.exe", &[], false),
         "mspaint" => spawn_detached("mspaint.exe", &[], false),
