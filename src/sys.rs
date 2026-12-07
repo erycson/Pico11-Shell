@@ -1272,6 +1272,36 @@ fn shell_execute_properties(path: &str) {
     }
 }
 
+/// Invokes the Registry context-menu verb `verb` on `path`, the way Explorer does.
+/// SEE_MASK_INVOKEIDLIST routes through the item's own context menu, so verbs
+/// under SystemFileAssociations, `*\shell` and DelegateExecute all resolve.
+/// Returns false if Windows could not run it, so the caller can fall back.
+pub(crate) fn shell_execute_verb(verb: &str, path: &str) -> bool {
+    const SEE_MASK_INVOKEIDLIST: u32 = 0x0000_000C;
+    const SEE_MASK_FLAG_NO_UI: u32 = 0x0000_0400;
+    let verb_w = icons::to_wide(verb);
+    let file_w = icons::to_wide(path);
+    let mut sei = ShellExecuteInfoW {
+        cb_size: std::mem::size_of::<ShellExecuteInfoW>() as u32,
+        // NO_UI: a failure must stay silent, the caller still has the template.
+        f_mask: SEE_MASK_INVOKEIDLIST | SEE_MASK_FLAG_NO_UI,
+        hwnd: 0,
+        lp_verb: verb_w.as_ptr(),
+        lp_file: file_w.as_ptr(),
+        lp_parameters: std::ptr::null(),
+        lp_directory: std::ptr::null(),
+        n_show: 1,
+        h_inst_app: 0,
+        lp_id_list: 0,
+        lp_class: std::ptr::null(),
+        hkey_class: 0,
+        dw_hot_key: 0,
+        h_icon: 0,
+        h_process: 0,
+    };
+    unsafe { ShellExecuteExW(&mut sei) != 0 }
+}
+
 fn handle_launch(body: &str) -> String {
     let app = json_get_str(body, "app");
     let target = json_get_str(body, "target");
@@ -1636,10 +1666,10 @@ pub fn register_commands(engine: &mut JsEngine) {
     });
     engine.register_command("exec_verb", |v| {
         let body = val_to_json_str(v);
+        let kind = json_get_str(&body, "kind");
         let verb = json_get_str(&body, "verb");
-        let cmd = json_get_str(&body, "cmd");
         let target = json_get_str(&body, "target");
-        shell_menu::exec_shell_verb(&verb, &cmd, &target);
+        shell_menu::exec_shell_verb(&kind, &verb, &target);
         Ok(NativeValue::Json("{\"ok\":true}".to_string()))
     });
     engine.register_async_command("fs_copy_many", |v| {

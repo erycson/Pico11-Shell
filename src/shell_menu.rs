@@ -1,4 +1,3 @@
-use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
 
@@ -8,7 +7,6 @@ const HKEY_CLASSES_ROOT: isize = -2147483648isize; // 0x80000000
 const KEY_READ: u32 = 0x20019;
 const RRF_RT_REG_SZ: u32 = 0x0000_0002;
 const RRF_RT_REG_EXPAND_SZ: u32 = 0x0000_0004;
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[link(name = "advapi32")]
 extern "system" {
@@ -80,18 +78,6 @@ unsafe fn dyn_sh_load_indirect_string(
     if p == 0 { return -1; }
     let f: FnType = std::mem::transmute(p);
     f(psz_source, psz_out_buf, cch_out_buf, ppv_reserved)
-}
-
-#[link(name = "shell32")]
-extern "system" {
-    fn ShellExecuteW(
-        hwnd: isize,
-        lp_operation: *const u16,
-        lp_file: *const u16,
-        lp_parameters: *const u16,
-        lp_directory: *const u16,
-        n_show_cmd: i32,
-    ) -> isize;
 }
 
 fn json_escape(s: &str) -> String {
@@ -298,7 +284,6 @@ fn extract_verb_icon(icon_spec: &str, cmd_spec: &str) -> String {
 struct ShellVerbItem {
     label: String,
     verb: String,
-    cmd: String,
     icon: String,
 }
 
@@ -374,12 +359,36 @@ fn collect_verbs_from_key(shell_key: &str, is_pt: bool, out: &mut Vec<ShellVerbI
 
         out.push(ShellVerbItem {
             label,
-            verb: if is_std_verb { low } else { String::new() },
-            cmd,
+            // The Registry key name, so execution can look the verb up again itself.
+            verb: sk.clone(),
             icon,
         });
         if out.len() >= 10 {
             break;
+        }
+    }
+}
+
+/// Registry shell keys a context-menu kind may draw verbs from. Listing and
+/// execution both go through here, so a verb name coming back from the UI can
+/// only resolve under a key the menu itself was built from.
+fn shell_keys_for(kind: &str, path: &str) -> Vec<String> {
+    match kind {
+        "bg" => vec![r"Directory\Background\shell".to_string()],
+        "dir" => vec![r"Directory\shell".to_string(), r"Folder\shell".to_string()],
+        "drive" => vec![r"Drive\shell".to_string()],
+        _ => {
+            // File: ProgID shell verbs + SystemFileAssociations + * shell verbs
+            let mut keys = Vec::new();
+            if let Some(ext) = Path::new(path).extension().and_then(|e| e.to_str()) {
+                let dot_ext = format!(".{}", ext.to_ascii_lowercase());
+                if let Some(prog_id) = reg_get_str(HKEY_CLASSES_ROOT, &dot_ext, None) {
+                    keys.push(format!("{}\\shell", prog_id));
+                }
+                keys.push(format!("SystemFileAssociations\\{}\\shell", dot_ext));
+            }
+            keys.push(r"*\shell".to_string());
+            keys
         }
     }
 }
@@ -389,43 +398,20 @@ pub fn query_context_verbs_json(kind: &str, path: &str, is_pt: bool) -> String {
     let mut items: Vec<ShellVerbItem> = Vec::new();
     let mut handler = String::new();
 
-    match kind {
-        "bg" => {
-            collect_verbs_from_key(r"Directory\Background\shell", is_pt, &mut items);
-        }
-        "dir" => {
-            collect_verbs_from_key(r"Directory\shell", is_pt, &mut items);
-            collect_verbs_from_key(r"Folder\shell", is_pt, &mut items);
-        }
-        "drive" => {
-            collect_verbs_from_key(r"Drive\shell", is_pt, &mut items);
-        }
-        _ => {
-            // File: query default handler + ProgID shell verbs + SystemFileAssociations + * shell verbs
-            handler = query_default_handler(path);
-            if let Some(ext) = Path::new(path).extension().and_then(|e| e.to_str()) {
-                let dot_ext = format!(".{}", ext.to_ascii_lowercase());
-                if let Some(prog_id) = reg_get_str(HKEY_CLASSES_ROOT, &dot_ext, None) {
-                    collect_verbs_from_key(&format!("{}\\shell", prog_id), is_pt, &mut items);
-                }
-                collect_verbs_from_key(
-                    &format!("SystemFileAssociations\\{}\\shell", dot_ext),
-                    is_pt,
-                    &mut items,
-                );
-            }
-            collect_verbs_from_key(r"*\shell", is_pt, &mut items);
-        }
+    if !matches!(kind, "bg" | "dir" | "drive") {
+        handler = query_default_handler(path);
+    }
+    for key in shell_keys_for(kind, path) {
+        collect_verbs_from_key(&key, is_pt, &mut items);
     }
 
     let rows: Vec<String> = items
         .into_iter()
         .map(|it| {
             format!(
-                "{{\"label\":\"{}\",\"verb\":\"{}\",\"cmd\":\"{}\",\"icon\":\"{}\"}}",
+                "{{\"label\":\"{}\",\"verb\":\"{}\",\"icon\":\"{}\"}}",
                 json_escape(&it.label),
                 json_escape(&it.verb),
-                json_escape(&it.cmd),
                 json_escape(&it.icon)
             )
         })
@@ -438,38 +424,249 @@ pub fn query_context_verbs_json(kind: &str, path: &str, is_pt: bool) -> String {
     )
 }
 
-/// Executes a dynamic shell verb or Registry command template on `target_path`.
-pub fn exec_shell_verb(verb: &str, cmd_template: &str, target_path: &str) {
-    if !verb.is_empty() {
-        let v_w = icons::to_wide(verb);
-        let f_w = icons::to_wide(target_path);
-        unsafe {
-            ShellExecuteW(0, v_w.as_ptr(), f_w.as_ptr(), std::ptr::null(), std::ptr::null(), 1);
+/// True when the Registry key exists under `root`.
+fn reg_key_exists(root: isize, subkey: &str) -> bool {
+    let w = icons::to_wide(subkey);
+    let mut h: isize = 0;
+    let rc = unsafe { RegOpenKeyExW(root, w.as_ptr(), 0, KEY_READ, &mut h) };
+    if rc == 0 {
+        unsafe { RegCloseKey(h) };
+        true
+    } else {
+        false
+    }
+}
+
+/// Splits a Registry command template into arguments, honouring double quotes.
+/// Placeholders stay intact: they are substituted per argument afterwards, so a
+/// target path can never add an argument or a shell operator to the command.
+fn tokenize_template(template: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut in_quotes = false;
+    let mut started = false;
+    for ch in template.chars() {
+        match ch {
+            '"' => {
+                in_quotes = !in_quotes;
+                started = true;
+            }
+            c if c.is_whitespace() && !in_quotes => {
+                if started {
+                    out.push(std::mem::take(&mut cur));
+                    started = false;
+                }
+            }
+            c => {
+                cur.push(c);
+                started = true;
+            }
         }
+    }
+    if started {
+        out.push(cur);
+    }
+    out
+}
+
+/// Rebuilds the program path when the Registry template left it unquoted and it
+/// contains spaces (`C:\Program Files\App\app.exe "%1"`), the way CreateProcess
+/// probes for one. Returns the program and how many tokens it used.
+///
+/// shortcut: an unquoted program that does not exist on disk falls back to the
+/// first token, so its later tokens become arguments. Revisit if a real verb
+/// turns out to point at a program behind a path that cannot be probed.
+fn resolve_program(argv: &[String]) -> Option<(String, usize)> {
+    for n in 1..=argv.len() {
+        if argv[n - 1].contains('%') {
+            break; // placeholders never belong to the program path
+        }
+        let cand = argv[..n].join(" ");
+        if Path::new(&cand).is_file() {
+            return Some((cand, n));
+        }
+        let exe = format!("{}.exe", cand);
+        if Path::new(&exe).is_file() {
+            return Some((exe, n));
+        }
+    }
+    argv.first().map(|p| (p.clone(), 1))
+}
+
+/// Substitutes the Windows Shell verb placeholders in a single pass. The target
+/// is written straight to the output and never read back, so `%` and the other
+/// placeholder characters inside a file name stay literal. Returns the argument
+/// and whether it received the target.
+fn substitute_placeholders(token: &str, target: &str, work_dir: &str) -> (String, bool) {
+    let mut out = String::with_capacity(token.len() + target.len());
+    let mut got_target = false;
+    let mut chars = token.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '%' {
+            out.push(c);
+            continue;
+        }
+        match chars.peek().copied() {
+            // %1 %L %D %V all stand for the item the menu was opened on
+            Some('1') | Some('l') | Some('L') | Some('d') | Some('D') | Some('v') | Some('V') => {
+                chars.next();
+                out.push_str(target);
+                got_target = true;
+            }
+            Some('w') | Some('W') => {
+                chars.next();
+                out.push_str(work_dir);
+            }
+            Some('*') => {
+                chars.next(); // further arguments: there are none
+            }
+            Some('%') => {
+                chars.next();
+                out.push('%');
+            }
+            _ => out.push('%'),
+        }
+    }
+    (out, got_target)
+}
+
+/// Runs a Registry command template without a shell.
+///
+/// `Command` hands each argument to CreateProcess separately, so nothing in the
+/// target path is read as syntax. Going through `cmd.exe` instead would expand
+/// `%NAME%` in the path and let an `&` in it start a second command.
+fn run_verb_template(template: &str, target: &str, kind: &str) {
+    let work_dir = if matches!(kind, "bg" | "dir" | "drive") {
+        target.to_string()
+    } else {
+        Path::new(target)
+            .parent()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default()
+    };
+    let argv = tokenize_template(template);
+    let Some((program, used)) = resolve_program(&argv) else {
+        return;
+    };
+    let mut args: Vec<String> = Vec::new();
+    let mut got_target = false;
+    for token in &argv[used..] {
+        let (arg, hit) = substitute_placeholders(token, target, &work_dir);
+        got_target |= hit;
+        if arg.is_empty() && !token.is_empty() {
+            continue; // a placeholder with nothing to put in it
+        }
+        args.push(arg);
+    }
+    if !got_target {
+        args.push(target.to_string());
+    }
+    let mut cmd = Command::new(&program);
+    cmd.args(&args);
+    if Path::new(&work_dir).is_dir() {
+        cmd.current_dir(&work_dir);
+    }
+    let _ = cmd.spawn();
+}
+
+/// Runs the Registry context-menu verb `verb` on `target_path`.
+///
+/// `kind` and `verb` are all the UI sends. The command line is read from the
+/// Registry here, so the UI cannot ask for a command line of its own.
+pub fn exec_shell_verb(kind: &str, verb: &str, target_path: &str) {
+    if verb.is_empty() || target_path.is_empty() || verb.contains('\\') || verb.contains('/') {
         return;
     }
-    if cmd_template.is_empty() {
+    let Some(verb_key) = shell_keys_for(kind, target_path)
+        .into_iter()
+        .map(|k| format!("{}\\{}", k, verb))
+        .find(|k| reg_key_exists(HKEY_CLASSES_ROOT, k))
+    else {
+        return;
+    };
+    // Same gate as the menu: a verb Explorer hides stays hidden here too.
+    if reg_has_value(HKEY_CLASSES_ROOT, &verb_key, "LegacyDisable")
+        || reg_has_value(HKEY_CLASSES_ROOT, &verb_key, "ProgrammaticAccessOnly")
+    {
         return;
     }
-    let expanded = expand_env(cmd_template);
-    // Replace Windows shell placeholders (%1, %V, %W, %L)
-    let mut final_cmd = expanded
-        .replace("\"%1\"", &format!("\"{}\"", target_path))
-        .replace("\"%V\"", &format!("\"{}\"", target_path))
-        .replace("\"%v\"", &format!("\"{}\"", target_path))
-        .replace("\"%W\"", &format!("\"{}\"", target_path))
-        .replace("\"%L\"", &format!("\"{}\"", target_path))
-        .replace("%1", &format!("\"{}\"", target_path))
-        .replace("%V", &format!("\"{}\"", target_path))
-        .replace("%v", &format!("\"{}\"", target_path))
-        .replace("%W", &format!("\"{}\"", target_path))
-        .replace("%L", &format!("\"{}\"", target_path));
-    if !final_cmd.contains(target_path) {
-        final_cmd.push_str(&format!(" \"{}\"", target_path));
+
+    // Preferred path: let Windows resolve and run the verb, as Explorer does.
+    // Directory\Background\shell is not a class ShellExecuteEx consults, so
+    // background verbs always go through the template.
+    if kind != "bg" && crate::sys::shell_execute_verb(verb, target_path) {
+        return;
     }
-    // Launch via cmd /C start "" <cmd> with CREATE_NO_WINDOW so GUI apps open cleanly with no console flash
-    let _ = Command::new("cmd.exe")
-        .raw_arg(format!("/C start \"\" {}", final_cmd))
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn();
+    let Some(template) = reg_get_str(HKEY_CLASSES_ROOT, &format!("{}\\command", verb_key), None)
+    else {
+        return;
+    };
+    run_verb_template(&expand_env(&template), target_path, kind);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The argument vector `run_verb_template` would hand to CreateProcess.
+    fn build(template: &str, target: &str) -> Vec<String> {
+        let argv = tokenize_template(template);
+        let (program, used) = resolve_program(&argv).unwrap();
+        let mut out = vec![program];
+        let mut got = false;
+        for t in &argv[used..] {
+            let (a, hit) = substitute_placeholders(t, target, r"D:\x");
+            got |= hit;
+            if a.is_empty() && !t.is_empty() {
+                continue;
+            }
+            out.push(a);
+        }
+        if !got {
+            out.push(target.to_string());
+        }
+        out
+    }
+
+    // Issue #4: a placeholder inside the file name must not be substituted a
+    // second time, and an `&` in it must stay part of the one argument.
+    #[test]
+    fn placeholder_in_file_name_stays_literal() {
+        let bad = r"D:\x\a%V&echo INJETADO&.txt";
+        for tpl in [r#""C:\app.exe" "%1""#, r#""C:\app.exe" "%V""#, r"C:\app.exe %L"] {
+            let argv = build(tpl, bad);
+            assert_eq!(argv.len(), 2, "{}", tpl);
+            assert_eq!(argv[1], bad, "{}", tpl);
+        }
+    }
+
+    #[test]
+    fn env_var_in_file_name_stays_literal() {
+        let argv = build(r#""C:\app.exe" "%1""#, r"D:\x\%USERPROFILE%.txt");
+        assert_eq!(argv[1], r"D:\x\%USERPROFILE%.txt");
+    }
+
+    #[test]
+    fn double_percent_is_one_percent_and_switches_survive() {
+        let argv = build(r#""C:\app.exe" -p 100%% /edit:%1"#, r"D:\a.txt");
+        assert_eq!(argv, vec![r"C:\app.exe", "-p", "100%", r"/edit:D:\a.txt"]);
+    }
+
+    #[test]
+    fn template_without_placeholder_gets_the_target_appended() {
+        let argv = build(r#""C:\app.exe" --flag"#, r"D:\a.txt");
+        assert_eq!(argv, vec![r"C:\app.exe", "--flag", r"D:\a.txt"]);
+    }
+
+    #[test]
+    fn unquoted_program_that_cannot_be_probed_still_keeps_one_target_argument() {
+        let argv = build(r"C:\Program Files\App\app.exe %1", r"D:\a b.txt");
+        assert_eq!(argv.last().unwrap(), r"D:\a b.txt");
+    }
+
+    #[test]
+    fn work_dir_placeholder_is_filled_and_does_not_count_as_the_target() {
+        let argv = build(r#""C:\app.exe" -cwd "%W""#, r"D:\x\a.txt");
+        assert_eq!(argv, vec![r"C:\app.exe", "-cwd", r"D:\x", r"D:\x\a.txt"]);
+    }
 }
