@@ -1,5 +1,6 @@
 use std::fs;
 use std::os::windows::ffi::OsStrExt;
+use std::os::windows::fs::FileTypeExt;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -984,18 +985,52 @@ fn handle_fs_list(body: &str) -> String {
     )
 }
 
-fn copy_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
-    if src.is_dir() {
+/// Copies `src` to `dst` and returns the number of folder links it skipped.
+///
+/// Does not enter folder symlinks or junctions. A link that points to one of its
+/// parent folders would make the copy recurse until the disk is full or the stack
+/// overflows. File symlinks are copied as the content of their target.
+fn copy_recursive(src: &Path, dst: &Path) -> std::io::Result<usize> {
+    let ft = fs::symlink_metadata(src)?.file_type();
+    if ft.is_symlink_dir() {
+        return Ok(1);
+    }
+    if ft.is_dir() {
         fs::create_dir_all(dst)?;
+        let mut skipped = 0usize;
         for entry in fs::read_dir(src)? {
             let entry = entry?;
-            copy_recursive(&entry.path(), &dst.join(entry.file_name()))?;
+            skipped += copy_recursive(&entry.path(), &dst.join(entry.file_name()))?;
         }
-        Ok(())
+        Ok(skipped)
     } else {
         fs::copy(src, dst)?;
-        Ok(())
+        Ok(0)
     }
+}
+
+/// Moves `src` to `dst`. If a rename is not possible (for example across drives),
+/// copies and then deletes the source. Keeps the source if the copy skipped a
+/// folder link, because deleting the source would also delete that link.
+fn move_path(src: &Path, dst: &Path) -> std::io::Result<()> {
+    if fs::rename(src, dst).is_ok() {
+        return Ok(());
+    }
+    let skipped = copy_recursive(src, dst)?;
+    if skipped > 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Other,
+            format!("{} link(s) de pasta nao copiado(s); origem mantida em {}", skipped, src.display()),
+        ));
+    }
+    if src.is_dir() { fs::remove_dir_all(src) } else { fs::remove_file(src) }
+}
+
+/// True if `dst` is `src` or a folder inside `src`. Windows paths do not depend on case.
+fn is_same_or_inside(dst: &Path, src: &Path) -> bool {
+    let s = src.to_string_lossy().trim_end_matches(['\\', '/']).to_lowercase();
+    let d = dst.to_string_lossy().to_lowercase();
+    d == s || d.starts_with(&format!("{}\\", s)) || d.starts_with(&format!("{}/", s))
 }
 
 fn unique_dest(dir: &Path, name: &str) -> PathBuf {
@@ -1052,9 +1087,6 @@ fn json_get_str_array(body: &str, key: &str) -> Vec<String> {
     out
 }
 
-/// Deletes `paths` through the Windows shell. With `permanent` false the items go
-/// to the Recycle Bin without a prompt. With `permanent` true Windows shows its
-/// own "permanently delete" confirmation first, as Explorer does for Shift+Delete.
 const FO_DELETE: u32 = 0x0003;
 const FOF_SILENT: u16 = 0x0004;
 const FOF_NOCONFIRMATION: u16 = 0x0010;
@@ -1086,6 +1118,9 @@ fn delete_result(rc: i32, aborted: bool, permanent: bool) -> Result<(), String> 
     }
 }
 
+/// Deletes `paths` through the Windows shell. With `permanent` false the items go
+/// to the Recycle Bin without a prompt. With `permanent` true Windows shows its
+/// own "permanently delete" confirmation first, as Explorer does for Shift+Delete.
 fn shell_delete(paths: &[String], permanent: bool) -> Result<(), String> {
     let mut wide_list: Vec<u16> = Vec::new();
     for p in paths {
@@ -1139,21 +1174,19 @@ fn handle_fs_action(action: &str, body: &str) -> String {
                 Err("Destino ou itens invalidos".to_string())
             } else {
                 let mut count = 0usize;
+                let mut skipped_links = 0usize;
                 let mut last_err = String::new();
                 for p in paths {
                     let src = PathBuf::from(&p);
-                    if src == dst_dir || dst_dir.starts_with(&src) {
+                    if is_same_or_inside(&dst_dir, &src) {
                         continue;
                     }
                     let base = src.file_name().and_then(|s| s.to_str()).unwrap_or("item");
                     let dst = unique_dest(&dst_dir, base);
                     let r = if action == "move_many" {
-                        fs::rename(&src, &dst).or_else(|_| {
-                            copy_recursive(&src, &dst)?;
-                            if src.is_dir() { fs::remove_dir_all(&src) } else { fs::remove_file(&src) }
-                        })
+                        move_path(&src, &dst)
                     } else {
-                        copy_recursive(&src, &dst)
+                        copy_recursive(&src, &dst).map(|n| skipped_links += n)
                     };
                     match r {
                         Ok(_) => count += 1,
@@ -1161,11 +1194,17 @@ fn handle_fs_action(action: &str, body: &str) -> String {
                     }
                 }
                 if count > 0 {
+                    let links_note = if skipped_links > 0 {
+                        format!(" ({} link(s) de pasta ignorado(s))", skipped_links)
+                    } else {
+                        String::new()
+                    };
                     Ok(format!(
-                        "{}: {} {}",
+                        "{}: {} {}{}",
                         if action == "move_many" { "Movido" } else { "Copiado" },
                         count,
-                        if count == 1 { "item" } else { "itens" }
+                        if count == 1 { "item" } else { "itens" },
+                        links_note
                     ))
                 } else {
                     Err(if last_err.is_empty() { "Nenhum item alterado".to_string() } else { last_err })
@@ -1221,12 +1260,10 @@ fn handle_fs_action(action: &str, body: &str) -> String {
             let dst_dir = PathBuf::from(json_get_str(body, "dstDir"));
             let base = src.file_name().and_then(|s| s.to_str()).unwrap_or("item");
             let dst = unique_dest(&dst_dir, base);
-            if action == "move" {
-                fs::rename(&src, &dst)
-                    .or_else(|_| {
-                        copy_recursive(&src, &dst)?;
-                        if src.is_dir() { fs::remove_dir_all(&src) } else { fs::remove_file(&src) }
-                    })
+            if is_same_or_inside(&dst_dir, &src) {
+                Err("Destino esta dentro da origem".to_string())
+            } else if action == "move" {
+                move_path(&src, &dst)
                     .map(|_| format!("Movido: {}", base))
                     .map_err(|e| e.to_string())
             } else {
@@ -1753,6 +1790,8 @@ mod console_tests {
             .unwrap();
         let got = String::from_utf8_lossy(&out.stdout).trim().to_string();
         assert_eq!(got, std::env::current_dir().unwrap().to_string_lossy());
+    }
+}
 
 #[cfg(test)]
 mod delete_tests {
@@ -1796,5 +1835,118 @@ mod delete_tests {
         assert!(f.exists());
         shell_delete(&[f.to_string_lossy().to_string()], false).unwrap();
         assert!(!f.exists());
+    }
+}
+
+#[cfg(test)]
+mod fs_tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&p);
+        fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    /// A junction needs no privilege, unlike a symlink, so this runs anywhere.
+    fn junction(link: &Path, target: &Path) {
+        let out = Command::new("cmd.exe")
+            .args(["/c", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .output()
+            .unwrap();
+        assert!(
+            link.exists(),
+            "mklink /J failed: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+    }
+
+    #[test]
+    fn a_junction_is_seen_as_a_folder_link() {
+        let root = scratch("pico11-test-junction");
+        let target = root.join("alvo");
+        fs::create_dir_all(&target).unwrap();
+        let link = root.join("link");
+        junction(&link, &target);
+
+        let ft = fs::symlink_metadata(&link).unwrap().file_type();
+        assert!(ft.is_symlink_dir(), "the rest of the fix rests on this");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The bug this PR fixes: a folder holding a link back to one of its own
+    /// parents made the copy descend for ever. There is no control case here on
+    /// purpose, because running the old code would fill the disk.
+    #[test]
+    fn a_link_loop_does_not_make_the_copy_recurse() {
+        let root = scratch("pico11-test-loop");
+        let src = root.join("src");
+        fs::create_dir_all(src.join("sub")).unwrap();
+        fs::write(src.join("sub").join("a.txt"), b"a").unwrap();
+        junction(&src.join("volta"), &src);
+
+        let dst = root.join("dst");
+        let skipped = copy_recursive(&src, &dst).unwrap();
+
+        assert_eq!(skipped, 1, "the folder link should be reported as skipped");
+        assert!(
+            dst.join("sub").join("a.txt").is_file(),
+            "real content must still be copied"
+        );
+        assert!(!dst.join("volta").exists(), "the link must not be followed");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_tree_without_links_is_copied_whole() {
+        let root = scratch("pico11-test-copia");
+        let src = root.join("src");
+        fs::create_dir_all(src.join("a").join("b")).unwrap();
+        fs::write(src.join("a").join("b").join("f.txt"), b"conteudo").unwrap();
+
+        let dst = root.join("dst");
+        assert_eq!(copy_recursive(&src, &dst).unwrap(), 0);
+        assert_eq!(
+            fs::read(dst.join("a").join("b").join("f.txt")).unwrap(),
+            b"conteudo".to_vec()
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_move_on_the_same_volume_leaves_nothing_behind() {
+        // The cross-volume branch, which copies and then deletes, needs a
+        // second drive and is not covered here.
+        let root = scratch("pico11-test-move");
+        let src = root.join("src.txt");
+        fs::write(&src, b"x").unwrap();
+        let dst = root.join("dst.txt");
+
+        move_path(&src, &dst).unwrap();
+
+        assert!(!src.exists());
+        assert_eq!(fs::read(&dst).unwrap(), b"x".to_vec());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pasting_into_the_folder_being_copied_is_refused_whatever_the_case() {
+        let inside = |d: &str, s: &str| is_same_or_inside(Path::new(d), Path::new(s));
+
+        assert!(inside(r"C:\Foo", r"c:\foo"));
+        assert!(inside(r"c:\foo\bar", r"C:\Foo"));
+        assert!(inside(r"C:\Foo\bar", r"C:\Foo\"));
+        assert!(inside(r"C:\qualquer", r"C:\"));
+
+        // A sibling whose name merely starts the same is a different folder.
+        assert!(!inside(r"C:\Foobar", r"C:\Foo"));
+        assert!(!inside(r"D:\Foo", r"C:\Foo"));
     }
 }
