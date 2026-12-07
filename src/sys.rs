@@ -1838,15 +1838,28 @@ mod console_tests {
         );
     }
 
-    fn nasty_dir() -> PathBuf {
-        let p = std::env::temp_dir().join(NASTY);
+    /// True when `got` names the same existing folder as `expected`. Empty
+    /// output or a path that does not exist is not the same folder.
+    fn same_path(got: &str, expected: &Path) -> bool {
+        match (fs::canonicalize(got), fs::canonicalize(expected)) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => false,
+        }
+    }
+
+    /// A new folder for one test. The tests run in parallel and each removes
+    /// its folder at the end, so a shared folder can go away while a slower
+    /// test (PowerShell) still needs it.
+    fn nasty_dir(test: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!("{NASTY} {test}"));
+        let _ = fs::remove_dir_all(&p);
         fs::create_dir_all(&p).unwrap();
         p
     }
 
     #[test]
     fn cmd_starts_in_a_folder_whose_name_is_shell_syntax() {
-        let dir = nasty_dir();
+        let dir = nasty_dir("cmd");
         // `cd` with no argument prints the working directory it was given.
         let out = console_command("cmd.exe", &["/c", "cd"], &dir.to_string_lossy())
             .output()
@@ -1859,7 +1872,7 @@ mod console_tests {
     fn powershell_starts_in_a_folder_whose_name_is_shell_syntax() {
         // The shell launches `powershell.exe -NoExit`, which never returns, so
         // the test drives the same builder with a command that does.
-        let dir = nasty_dir();
+        let dir = nasty_dir("powershell");
         let out = console_command(
             "powershell.exe",
             &["-NoProfile", "-Command", "(Get-Location).Path"],
@@ -1875,7 +1888,7 @@ mod console_tests {
     /// folder. The `'` closes the literal and PowerShell fails to parse the rest.
     #[test]
     fn the_old_command_string_cannot_reach_that_folder() {
-        let dir = nasty_dir();
+        let dir = nasty_dir("old-string");
         let script = format!(
             "Set-Location -LiteralPath '{}'; (Get-Location).Path",
             dir.to_string_lossy()
@@ -1885,7 +1898,9 @@ mod console_tests {
             .output()
             .unwrap();
         let got = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        assert_ne!(got, dir.to_string_lossy(), "the old string should not resolve");
+        // Compare resolved paths: as text, the 8.3 temp path on the CI runner
+        // never matches the long one, and this check could not fail.
+        assert!(!same_path(&got, &dir), "the old string reached {}", got);
         let _ = fs::remove_dir_all(&dir);
     }
 
