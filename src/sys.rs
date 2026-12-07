@@ -1052,7 +1052,10 @@ fn json_get_str_array(body: &str, key: &str) -> Vec<String> {
     out
 }
 
-fn delete_to_recycle_bin(paths: &[String]) -> Result<(), String> {
+/// Deletes `paths` through the Windows shell. With `permanent` false the items go
+/// to the Recycle Bin without a prompt. With `permanent` true Windows shows its
+/// own "permanently delete" confirmation first, as Explorer does for Shift+Delete.
+fn shell_delete(paths: &[String], permanent: bool) -> Result<(), String> {
     const FO_DELETE: u32 = 0x0003;
     const FOF_SILENT: u16 = 0x0004;
     const FOF_NOCONFIRMATION: u16 = 0x0010;
@@ -1071,14 +1074,22 @@ fn delete_to_recycle_bin(paths: &[String]) -> Result<(), String> {
         w_func: FO_DELETE,
         p_from: wide_list.as_ptr(),
         p_to: std::ptr::null(),
-        f_flags: FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI,
+        f_flags: if permanent {
+            FOF_SILENT | FOF_NOERRORUI
+        } else {
+            FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI
+        },
         f_any_operations_aborted: 0,
         h_name_mappings: 0,
         lpsz_progress_title: std::ptr::null(),
     };
     let rc = unsafe { SHFileOperationW(&mut op) };
-    if rc == 0 {
+    if op.f_any_operations_aborted != 0 {
+        Err("Exclusao cancelada".to_string())
+    } else if rc == 0 {
         Ok(())
+    } else if permanent {
+        Err(format!("Falha ao excluir permanentemente (erro {})", rc))
     } else {
         Err(format!("Falha ao enviar para Lixeira (erro {})", rc))
     }
@@ -1153,18 +1164,11 @@ fn handle_fs_action(action: &str, body: &str) -> String {
             let permanent = json_get_bool(body, "permanent");
             if paths.is_empty() {
                 Err("Nenhum item selecionado".to_string())
-            } else if !permanent {
-                let n = paths.len();
-                delete_to_recycle_bin(&paths)
-                    .map(|_| format!("Enviado para Lixeira: {} {}", n, if n == 1 { "item" } else { "itens" }))
             } else {
-                let mut count = 0usize;
-                for p in paths {
-                    let t = PathBuf::from(&p);
-                    let r = if t.is_dir() { fs::remove_dir_all(&t) } else { fs::remove_file(&t) };
-                    if r.is_ok() { count += 1; }
-                }
-                Ok(format!("Excluido permanentemente: {} {}", count, if count == 1 { "item" } else { "itens" }))
+                let n = paths.len();
+                let label = if permanent { "Excluido permanentemente" } else { "Enviado para Lixeira" };
+                shell_delete(&paths, permanent)
+                    .map(|_| format!("{}: {} {}", label, n, if n == 1 { "item" } else { "itens" }))
             }
         }
         "copy_text" => {
