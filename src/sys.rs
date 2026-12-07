@@ -1055,13 +1055,38 @@ fn json_get_str_array(body: &str, key: &str) -> Vec<String> {
 /// Deletes `paths` through the Windows shell. With `permanent` false the items go
 /// to the Recycle Bin without a prompt. With `permanent` true Windows shows its
 /// own "permanently delete" confirmation first, as Explorer does for Shift+Delete.
-fn shell_delete(paths: &[String], permanent: bool) -> Result<(), String> {
-    const FO_DELETE: u32 = 0x0003;
-    const FOF_SILENT: u16 = 0x0004;
-    const FOF_NOCONFIRMATION: u16 = 0x0010;
-    const FOF_ALLOWUNDO: u16 = 0x0040;
-    const FOF_NOERRORUI: u16 = 0x0400;
+const FO_DELETE: u32 = 0x0003;
+const FOF_SILENT: u16 = 0x0004;
+const FOF_NOCONFIRMATION: u16 = 0x0010;
+const FOF_ALLOWUNDO: u16 = 0x0040;
+const FOF_NOERRORUI: u16 = 0x0400;
 
+/// Flags for a delete. A permanent delete leaves out FOF_NOCONFIRMATION on
+/// purpose, so Windows asks first the way Explorer does for Shift+Delete, and
+/// FOF_ALLOWUNDO, so the items do not go to the Recycle Bin.
+fn delete_flags(permanent: bool) -> u16 {
+    if permanent {
+        FOF_SILENT | FOF_NOERRORUI
+    } else {
+        FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI
+    }
+}
+
+/// Turns the SHFileOperationW outcome into a message. `aborted` wins over the
+/// return code: the user cancelling is not a failure to report as one.
+fn delete_result(rc: i32, aborted: bool, permanent: bool) -> Result<(), String> {
+    if aborted {
+        Err("Exclusao cancelada".to_string())
+    } else if rc == 0 {
+        Ok(())
+    } else if permanent {
+        Err(format!("Falha ao excluir permanentemente (erro {})", rc))
+    } else {
+        Err(format!("Falha ao enviar para Lixeira (erro {})", rc))
+    }
+}
+
+fn shell_delete(paths: &[String], permanent: bool) -> Result<(), String> {
     let mut wide_list: Vec<u16> = Vec::new();
     for p in paths {
         wide_list.extend(std::ffi::OsStr::new(p).encode_wide());
@@ -1074,25 +1099,13 @@ fn shell_delete(paths: &[String], permanent: bool) -> Result<(), String> {
         w_func: FO_DELETE,
         p_from: wide_list.as_ptr(),
         p_to: std::ptr::null(),
-        f_flags: if permanent {
-            FOF_SILENT | FOF_NOERRORUI
-        } else {
-            FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI
-        },
+        f_flags: delete_flags(permanent),
         f_any_operations_aborted: 0,
         h_name_mappings: 0,
         lpsz_progress_title: std::ptr::null(),
     };
     let rc = unsafe { SHFileOperationW(&mut op) };
-    if op.f_any_operations_aborted != 0 {
-        Err("Exclusao cancelada".to_string())
-    } else if rc == 0 {
-        Ok(())
-    } else if permanent {
-        Err(format!("Falha ao excluir permanentemente (erro {})", rc))
-    } else {
-        Err(format!("Falha ao enviar para Lixeira (erro {})", rc))
-    }
+    delete_result(rc, op.f_any_operations_aborted != 0, permanent)
 }
 
 fn set_clipboard_text(text: &str) {
@@ -1661,4 +1674,49 @@ pub fn register_commands(engine: &mut JsEngine) {
     engine.register_command("launch", |v| {
         Ok(NativeValue::Json(handle_launch(&val_to_json_str(v))))
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_permanent_delete_keeps_the_windows_confirmation() {
+        let f = delete_flags(true);
+        assert_eq!(f & FOF_NOCONFIRMATION, 0, "Windows must ask before a permanent delete");
+        assert_eq!(f & FOF_ALLOWUNDO, 0, "a permanent delete must not reach the Recycle Bin");
+    }
+
+    #[test]
+    fn a_recycle_bin_delete_stays_silent_and_undoable() {
+        let f = delete_flags(false);
+        assert_ne!(f & FOF_ALLOWUNDO, 0);
+        assert_ne!(f & FOF_NOCONFIRMATION, 0);
+    }
+
+    #[test]
+    fn cancelling_is_not_reported_as_a_failure() {
+        assert_eq!(delete_result(0, true, true), Err("Exclusao cancelada".to_string()));
+        // A cancel can come back with a non-zero code as well.
+        assert_eq!(delete_result(1223, true, true), Err("Exclusao cancelada".to_string()));
+    }
+
+    #[test]
+    fn each_message_names_the_operation_that_failed() {
+        assert!(delete_result(5, false, true).unwrap_err().contains("permanentemente"));
+        assert!(delete_result(5, false, false).unwrap_err().contains("Lixeira"));
+        assert!(delete_result(0, false, false).is_ok());
+    }
+
+    /// End to end on the Recycle Bin path, the one that runs without a dialog.
+    /// The permanent path is deliberately not run here: it opens the modal
+    /// confirmation this PR adds, which would hang the test run.
+    #[test]
+    fn a_recycle_bin_delete_removes_the_file() {
+        let f = std::env::temp_dir().join("pico11-test-lixeira.txt");
+        fs::write(&f, b"x").unwrap();
+        assert!(f.exists());
+        shell_delete(&[f.to_string_lossy().to_string()], false).unwrap();
+        assert!(!f.exists());
+    }
 }
