@@ -1,3 +1,4 @@
+use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
 
@@ -7,6 +8,8 @@ const HKEY_CLASSES_ROOT: isize = -2147483648isize; // 0x80000000
 const KEY_READ: u32 = 0x20019;
 const RRF_RT_REG_SZ: u32 = 0x0000_0002;
 const RRF_RT_REG_EXPAND_SZ: u32 = 0x0000_0004;
+/// The user dismissed the UAC prompt; nothing to fall back to.
+const ERROR_CANCELLED: u32 = 1223;
 
 #[link(name = "advapi32")]
 extern "system" {
@@ -495,11 +498,14 @@ fn resolve_program(argv: &[String]) -> Option<(String, usize)> {
 
 /// Substitutes the Windows Shell verb placeholders in a single pass. The target
 /// is written straight to the output and never read back, so `%` and the other
-/// placeholder characters inside a file name stay literal. Returns the argument
-/// and whether it received the target.
-fn substitute_placeholders(token: &str, target: &str, work_dir: &str) -> (String, bool) {
+/// placeholder characters inside a file name stay literal.
+///
+/// Returns the argument, whether it received the target, and whether it received
+/// any path at all (the target or the working directory).
+fn substitute_placeholders(token: &str, target: &str, work_dir: &str) -> (String, bool, bool) {
     let mut out = String::with_capacity(token.len() + target.len());
     let mut got_target = false;
+    let mut got_path = false;
     let mut chars = token.chars().peekable();
     while let Some(c) = chars.next() {
         if c != '%' {
@@ -512,10 +518,12 @@ fn substitute_placeholders(token: &str, target: &str, work_dir: &str) -> (String
                 chars.next();
                 out.push_str(target);
                 got_target = true;
+                got_path = true;
             }
             Some('w') | Some('W') => {
                 chars.next();
                 out.push_str(work_dir);
+                got_path = true;
             }
             Some('*') => {
                 chars.next(); // further arguments: there are none
@@ -527,14 +535,50 @@ fn substitute_placeholders(token: &str, target: &str, work_dir: &str) -> (String
             _ => out.push('%'),
         }
     }
-    (out, got_target)
+    (out, got_target, got_path)
+}
+
+/// Wraps an argument that carries a path in double quotes.
+///
+/// The template's own quotes are gone by the time the arguments are built, and
+/// `Command::arg` only adds quotes when an argument contains whitespace. A
+/// program that parses its own command line would then read an `&` in a file
+/// name as a separator; `cmd.exe`, which plenty of Registry verbs invoke, is the
+/// clear case. NTFS forbids `"` in a name, so wrapping cannot be escaped from.
+/// Trailing backslashes are doubled so the closing quote is not escaped away by
+/// the standard C command-line parser (`D:\` must not become `"D:\"`).
+fn quote_path_arg(arg: &str) -> String {
+    let trailing = arg.len() - arg.trim_end_matches('\\').len();
+    format!("\"{}{}\"", arg, "\\".repeat(trailing))
+}
+
+/// Builds the arguments for a Registry command template. Each item is the
+/// argument and whether it carries a path and so must be quoted.
+fn verb_args(template: &str, target: &str, work_dir: &str) -> Option<(String, Vec<(String, bool)>)> {
+    let argv = tokenize_template(template);
+    let (program, used) = resolve_program(&argv)?;
+    let mut args: Vec<(String, bool)> = Vec::new();
+    let mut got_target = false;
+    for token in &argv[used..] {
+        let (arg, hit_target, hit_path) = substitute_placeholders(token, target, work_dir);
+        got_target |= hit_target;
+        if arg.is_empty() && !token.is_empty() {
+            continue; // a placeholder with nothing to put in it
+        }
+        args.push((arg, hit_path));
+    }
+    if !got_target {
+        args.push((target.to_string(), true));
+    }
+    Some((program, args))
 }
 
 /// Runs a Registry command template without a shell.
 ///
-/// `Command` hands each argument to CreateProcess separately, so nothing in the
-/// target path is read as syntax. Going through `cmd.exe` instead would expand
-/// `%NAME%` in the path and let an `&` in it start a second command.
+/// Each argument goes to CreateProcess on its own and every path is quoted, so
+/// nothing in the target is read as syntax. Going through `cmd.exe` instead, as
+/// this used to, would expand `%NAME%` in the path and let an `&` in it start a
+/// second command.
 fn run_verb_template(template: &str, target: &str, kind: &str) {
     let work_dir = if matches!(kind, "bg" | "dir" | "drive") {
         target.to_string()
@@ -544,25 +588,17 @@ fn run_verb_template(template: &str, target: &str, kind: &str) {
             .map(|p| p.to_string_lossy().to_string())
             .unwrap_or_default()
     };
-    let argv = tokenize_template(template);
-    let Some((program, used)) = resolve_program(&argv) else {
+    let Some((program, args)) = verb_args(template, target, &work_dir) else {
         return;
     };
-    let mut args: Vec<String> = Vec::new();
-    let mut got_target = false;
-    for token in &argv[used..] {
-        let (arg, hit) = substitute_placeholders(token, target, &work_dir);
-        got_target |= hit;
-        if arg.is_empty() && !token.is_empty() {
-            continue; // a placeholder with nothing to put in it
-        }
-        args.push(arg);
-    }
-    if !got_target {
-        args.push(target.to_string());
-    }
     let mut cmd = Command::new(&program);
-    cmd.args(&args);
+    for (arg, is_path) in args {
+        if is_path {
+            cmd.raw_arg(quote_path_arg(&arg));
+        } else {
+            cmd.arg(arg);
+        }
+    }
     if Path::new(&work_dir).is_dir() {
         cmd.current_dir(&work_dir);
     }
@@ -594,8 +630,12 @@ pub fn exec_shell_verb(kind: &str, verb: &str, target_path: &str) {
     // Preferred path: let Windows resolve and run the verb, as Explorer does.
     // Directory\Background\shell is not a class ShellExecuteEx consults, so
     // background verbs always go through the template.
-    if kind != "bg" && crate::sys::shell_execute_verb(verb, target_path) {
-        return;
+    if kind != "bg" {
+        match crate::sys::shell_execute_verb(verb, target_path) {
+            // Ran it, or the user dismissed the UAC prompt: either way, done.
+            Ok(()) | Err(ERROR_CANCELLED) => return,
+            Err(_) => {}
+        }
     }
     let Some(template) = reg_get_str(HKEY_CLASSES_ROOT, &format!("{}\\command", verb_key), None)
     else {
@@ -608,24 +648,19 @@ pub fn exec_shell_verb(kind: &str, verb: &str, target_path: &str) {
 mod tests {
     use super::*;
 
-    /// The argument vector `run_verb_template` would hand to CreateProcess.
+    /// The command line `run_verb_template` would build: program first, then
+    /// every argument exactly as CreateProcess receives it.
     fn build(template: &str, target: &str) -> Vec<String> {
-        let argv = tokenize_template(template);
-        let (program, used) = resolve_program(&argv).unwrap();
+        let (program, args) = verb_args(template, target, r"D:\x").unwrap();
         let mut out = vec![program];
-        let mut got = false;
-        for t in &argv[used..] {
-            let (a, hit) = substitute_placeholders(t, target, r"D:\x");
-            got |= hit;
-            if a.is_empty() && !t.is_empty() {
-                continue;
-            }
-            out.push(a);
-        }
-        if !got {
-            out.push(target.to_string());
+        for (arg, is_path) in args {
+            out.push(if is_path { quote_path_arg(&arg) } else { arg });
         }
         out
+    }
+
+    fn q(s: &str) -> String {
+        format!("\"{}\"", s)
     }
 
     // Issue #4: a placeholder inside the file name must not be substituted a
@@ -636,37 +671,74 @@ mod tests {
         for tpl in [r#""C:\app.exe" "%1""#, r#""C:\app.exe" "%V""#, r"C:\app.exe %L"] {
             let argv = build(tpl, bad);
             assert_eq!(argv.len(), 2, "{}", tpl);
-            assert_eq!(argv[1], bad, "{}", tpl);
+            assert_eq!(argv[1], q(bad), "{}", tpl);
         }
     }
 
     #[test]
     fn env_var_in_file_name_stays_literal() {
         let argv = build(r#""C:\app.exe" "%1""#, r"D:\x\%USERPROFILE%.txt");
-        assert_eq!(argv[1], r"D:\x\%USERPROFILE%.txt");
+        assert_eq!(argv[1], q(r"D:\x\%USERPROFILE%.txt"));
     }
 
     #[test]
     fn double_percent_is_one_percent_and_switches_survive() {
         let argv = build(r#""C:\app.exe" -p 100%% /edit:%1"#, r"D:\a.txt");
-        assert_eq!(argv, vec![r"C:\app.exe", "-p", "100%", r"/edit:D:\a.txt"]);
+        assert_eq!(argv, vec![r"C:\app.exe", "-p", "100%", &q(r"/edit:D:\a.txt")]);
     }
 
     #[test]
     fn template_without_placeholder_gets_the_target_appended() {
         let argv = build(r#""C:\app.exe" --flag"#, r"D:\a.txt");
-        assert_eq!(argv, vec![r"C:\app.exe", "--flag", r"D:\a.txt"]);
+        assert_eq!(argv, vec![r"C:\app.exe", "--flag", &q(r"D:\a.txt")]);
     }
 
     #[test]
     fn unquoted_program_that_cannot_be_probed_still_keeps_one_target_argument() {
         let argv = build(r"C:\Program Files\App\app.exe %1", r"D:\a b.txt");
-        assert_eq!(argv.last().unwrap(), r"D:\a b.txt");
+        assert_eq!(argv.last().unwrap(), &q(r"D:\a b.txt"));
     }
 
     #[test]
-    fn work_dir_placeholder_is_filled_and_does_not_count_as_the_target() {
+    fn work_dir_placeholder_is_filled_and_is_quoted_too() {
         let argv = build(r#""C:\app.exe" -cwd "%W""#, r"D:\x\a.txt");
-        assert_eq!(argv, vec![r"C:\app.exe", "-cwd", r"D:\x", r"D:\x\a.txt"]);
+        assert_eq!(argv, vec![r"C:\app.exe", "-cwd", &q(r"D:\x"), &q(r"D:\x\a.txt")]);
+    }
+
+    #[test]
+    fn a_drive_root_keeps_its_backslash_inside_the_quotes() {
+        assert_eq!(quote_path_arg(r"D:\"), r#""D:\\""#);
+        assert_eq!(quote_path_arg(r"D:\x"), r#""D:\x""#);
+    }
+
+    // The fallback runs the template's own program, and plenty of Registry verbs
+    // name cmd.exe. cmd.exe re-reads its command line, so the quoting has to hold
+    // there, not only for programs that use the standard parser.
+    #[test]
+    fn an_ampersand_in_the_target_cannot_start_a_second_command() {
+        // No space in the name: Command::arg only quotes an argument that has
+        // whitespace, so this is the case its quoting does not cover.
+        let target = r"D:\x&echo.INJETADO";
+
+        // Unquoted, as Command::arg would leave it: cmd splits on the `&`.
+        let bare = Command::new("cmd.exe")
+            .arg("/c")
+            .arg("echo")
+            .arg(target)
+            .output()
+            .unwrap();
+        let bare = String::from_utf8_lossy(&bare.stdout);
+        assert!(bare.contains("INJETADO\r\n"), "control case did not inject: {:?}", bare);
+
+        // Quoted the way run_verb_template does it: one argument, one line.
+        let safe = Command::new("cmd.exe")
+            .arg("/c")
+            .arg("echo")
+            .raw_arg(quote_path_arg(target))
+            .output()
+            .unwrap();
+        let safe = String::from_utf8_lossy(&safe.stdout);
+        assert_eq!(safe.lines().count(), 1, "{:?}", safe);
+        assert!(safe.contains(target), "{:?}", safe);
     }
 }

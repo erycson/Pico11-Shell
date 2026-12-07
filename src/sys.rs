@@ -122,6 +122,7 @@ extern "system" {
 extern "system" {
     fn LoadLibraryW(lp_lib_file_name: *const u16) -> isize;
     fn GetProcAddress(h_module: isize, lp_proc_name: *const u8) -> isize;
+    fn GetLastError() -> u32;
 }
 
 #[link(name = "advapi32")]
@@ -1275,8 +1276,9 @@ fn shell_execute_properties(path: &str) {
 /// Invokes the Registry context-menu verb `verb` on `path`, the way Explorer does.
 /// SEE_MASK_INVOKEIDLIST routes through the item's own context menu, so verbs
 /// under SystemFileAssociations, `*\shell` and DelegateExecute all resolve.
-/// Returns false if Windows could not run it, so the caller can fall back.
-pub(crate) fn shell_execute_verb(verb: &str, path: &str) -> bool {
+/// On failure returns the Win32 error, so the caller can tell a verb Windows
+/// could not resolve from one the user cancelled at the UAC prompt.
+pub(crate) fn shell_execute_verb(verb: &str, path: &str) -> Result<(), u32> {
     const SEE_MASK_INVOKEIDLIST: u32 = 0x0000_000C;
     const SEE_MASK_FLAG_NO_UI: u32 = 0x0000_0400;
     let verb_w = icons::to_wide(verb);
@@ -1299,7 +1301,13 @@ pub(crate) fn shell_execute_verb(verb: &str, path: &str) -> bool {
         h_icon: 0,
         h_process: 0,
     };
-    unsafe { ShellExecuteExW(&mut sei) != 0 }
+    unsafe {
+        if ShellExecuteExW(&mut sei) != 0 {
+            Ok(())
+        } else {
+            Err(GetLastError())
+        }
+    }
 }
 
 fn handle_launch(body: &str) -> String {
