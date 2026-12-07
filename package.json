@@ -1,6 +1,6 @@
 {
   "name": "pico11-shell",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "Ultra-lightweight native Windows 11 desktop shell built with React JSX, Tailwind CSS, and Ract",
   "scripts": {

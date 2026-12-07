@@ -2,6 +2,53 @@
 
 All notable changes to **Pico11 Shell** are documented in this file.
 
+## [v0.2.1] - 2026-12-07
+
+Follow-ups to the v0.2.0 corrections, and the first published build of the 0.2
+line: v0.2.0's release workflow stopped at its own test step, so no binary was
+ever produced for that tag.
+
+### Fixed
+
+- **A failed cross-drive move no longer leaves half a tree behind:** when the
+  copy hit an error, or skipped a folder link and so kept the source, whatever
+  had already been written to the destination stayed there. The destination is
+  now cleared, so a failed move leaves nothing on either side.
+- **A folder link is no longer counted as a copied item:** pasting a symlink or
+  junction copies nothing, but the status line still said `Copiado: 1 item`. It
+  now reports the link as skipped, for both a multi-item paste and a single one.
+- **System dialogs are owned by the shell window:** the Recycle Bin and
+  permanent-delete confirmations, the Properties window and the UAC prompt for a
+  verb all passed `hwnd: 0`. Against a borderless full-screen shell such a dialog
+  can open behind the window and look like a hang. They now take the `PicoShell`
+  window as owner, falling back to the previous behaviour while that window is
+  not up yet.
+- **The release build's own test fix:** the working-directory tests compared
+  paths as text, and the CI runner reports its temp folder as the 8.3 short name
+  `RUNNER~1` while PowerShell reports the long one. They now compare resolved
+  paths. This was a fault in the test, not in the shell.
+
+### Added
+
+- **Four more tests, 26 in all:**
+  - a real Registry verb, registered under HKCU for the duration of the test and
+    removed afterwards, invoked end to end on a folder named `a&b c'd`. Its
+    program is `cmd.exe`, which re-reads its own command line, so this is the
+    case the quoting exists for; the folder arrives as one argument;
+  - the cross-drive move branch, both when it succeeds and when a folder link
+    makes it keep the source and clear the destination;
+  - a paste of a folder link, which must report the link and count nothing.
+
+### Known limits
+
+- A verb whose program is `cmd.exe` still has `%NAME%` in the path expanded by
+  cmd itself. That is cmd re-reading its own command line, which happens to
+  Explorer in the same way, and is no longer a command injection because the
+  path cannot leave its quotes.
+- The permanent-delete path has no end-to-end test. Running it opens the modal
+  confirmation the fix adds, which would hang the run. The flags and the result
+  mapping are covered.
+
 ## [v0.2.0] - 2026-12-07
 
 Correction release. Four paths that built a Windows command line out of a file
