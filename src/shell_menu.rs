@@ -741,4 +741,70 @@ mod tests {
         assert_eq!(safe.lines().count(), 1, "{:?}", safe);
         assert!(safe.contains(target), "{:?}", safe);
     }
+
+    /// Registers a verb under HKCU for the duration of a test and removes it
+    /// again, panic included. HKCU\Software\Classes is part of HKCR, which is
+    /// where `exec_shell_verb` looks, and needs no elevation.
+    struct TempVerb(&'static str);
+
+    impl TempVerb {
+        fn new(key: &'static str, command: &str) -> Self {
+            let out = Command::new("reg.exe")
+                .args(["add", &format!(r"HKCU\Software\Classes\{}\command", key)])
+                .args(["/ve", "/t", "REG_SZ", "/d", command, "/f"])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "reg add: {}", String::from_utf8_lossy(&out.stderr));
+            TempVerb(key)
+        }
+    }
+
+    impl Drop for TempVerb {
+        fn drop(&mut self) {
+            let _ = Command::new("reg.exe")
+                .args(["delete", &format!(r"HKCU\Software\Classes\{}", self.0), "/f"])
+                .output();
+        }
+    }
+
+    /// End to end against a real Registry verb on a real folder: the whole path
+    /// from the key lookup to the spawned process. The verb's program is
+    /// cmd.exe, which re-reads its own command line, so this is the case the
+    /// quoting exists for. `&` in the folder name must not start a command.
+    ///
+    /// `bg` is used because `Directory\Background\shell` is the one class
+    /// ShellExecuteEx cannot resolve, so this always takes the template path.
+    #[test]
+    fn a_real_registry_verb_receives_the_folder_path_as_one_argument() {
+        let root = std::env::temp_dir().join("pico11-test-verbo");
+        let _ = std::fs::remove_dir_all(&root);
+        // No %NAME% here: a verb whose program is cmd.exe has its own command
+        // line expanded by cmd, exactly as it does for Explorer.
+        let folder = root.join("a&b c'd");
+        std::fs::create_dir_all(&folder).unwrap();
+        let out_file = root.join("saida.txt");
+
+        let template = format!("cmd.exe /c echo %V > \"{}\"", out_file.display());
+        let _verb = TempVerb::new(r"Directory\Background\shell\pico11test", &template);
+
+        exec_shell_verb("bg", "pico11test", &folder.to_string_lossy());
+
+        for _ in 0..200 {
+            if out_file.is_file() && std::fs::metadata(&out_file).map(|m| m.len()).unwrap_or(0) > 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        let got = std::fs::read_to_string(&out_file).expect("the verb never ran");
+        let got = got.trim().trim_matches('"');
+
+        assert_eq!(
+            std::fs::canonicalize(got).unwrap(),
+            std::fs::canonicalize(&folder).unwrap(),
+            "got {}",
+            got
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

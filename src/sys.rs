@@ -57,6 +57,15 @@ struct UserInfo2 {
 extern "system" {
     fn GetSystemMetrics(index: i32) -> i32;
     fn LockWorkStation() -> i32;
+    fn FindWindowW(lp_class_name: *const u16, lp_window_name: *const u16) -> isize;
+}
+
+/// The shell's own window, so a system dialog is owned by it instead of opening
+/// behind a borderless full-screen shell and looking like a hang. 0 while the
+/// window is not up yet, which is what these calls passed before.
+fn shell_hwnd() -> isize {
+    let title: Vec<u16> = "PicoShell\0".encode_utf16().collect();
+    unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) }
 }
 
 #[repr(C)]
@@ -1017,14 +1026,46 @@ fn move_path(src: &Path, dst: &Path) -> std::io::Result<()> {
     if fs::rename(src, dst).is_ok() {
         return Ok(());
     }
-    let skipped = copy_recursive(src, dst)?;
+    move_by_copy(src, dst)
+}
+
+/// Removes what a failed copy had already written. `dst` always comes from
+/// `unique_dest`, so it is a name nothing else owns.
+fn remove_partial(dst: &Path) {
+    let _ = if dst.is_dir() {
+        fs::remove_dir_all(dst)
+    } else {
+        fs::remove_file(dst)
+    };
+}
+
+/// The move a rename cannot do, across drives: copy, then delete the source.
+/// Keeps the source if the copy skipped a folder link, because deleting it
+/// would take the link with it, and clears the half-written destination so a
+/// failed move leaves nothing behind on either side.
+fn move_by_copy(src: &Path, dst: &Path) -> std::io::Result<()> {
+    let skipped = match copy_recursive(src, dst) {
+        Ok(n) => n,
+        Err(e) => {
+            remove_partial(dst);
+            return Err(e);
+        }
+    };
     if skipped > 0 {
+        remove_partial(dst);
         return Err(std::io::Error::new(
             std::io::ErrorKind::Other,
             format!("{} link(s) de pasta nao copiado(s); origem mantida em {}", skipped, src.display()),
         ));
     }
     if src.is_dir() { fs::remove_dir_all(src) } else { fs::remove_file(src) }
+}
+
+/// True for a folder symlink or junction, which a copy must not enter.
+fn is_folder_link(p: &Path) -> bool {
+    fs::symlink_metadata(p)
+        .map(|m| m.file_type().is_symlink_dir())
+        .unwrap_or(false)
 }
 
 /// True if `dst` is `src` or a folder inside `src`. Windows paths do not depend on case.
@@ -1131,7 +1172,7 @@ fn shell_delete(paths: &[String], permanent: bool) -> Result<(), String> {
     wide_list.push(0); // double null-terminated
 
     let mut op = ShFileOpStructW {
-        hwnd: 0,
+        hwnd: shell_hwnd(),
         w_func: FO_DELETE,
         p_from: wide_list.as_ptr(),
         p_to: std::ptr::null(),
@@ -1185,12 +1226,21 @@ fn handle_fs_action(action: &str, body: &str) -> String {
                     let base = src.file_name().and_then(|s| s.to_str()).unwrap_or("item");
                     let dst = unique_dest(&dst_dir, base);
                     let r = if action == "move_many" {
-                        move_path(&src, &dst)
+                        // A rename moves the link itself, which is what a move
+                        // of a folder link should do.
+                        move_path(&src, &dst).map(|_| 1usize)
+                    } else if is_folder_link(&src) {
+                        // Nothing is copied for a folder link, so it is not an item.
+                        skipped_links += 1;
+                        Ok(0usize)
                     } else {
-                        copy_recursive(&src, &dst).map(|n| skipped_links += n)
+                        copy_recursive(&src, &dst).map(|n| {
+                            skipped_links += n;
+                            1usize
+                        })
                     };
                     match r {
-                        Ok(_) => count += 1,
+                        Ok(n) => count += n,
                         Err(e) => last_err = e.to_string(),
                     }
                 }
@@ -1207,6 +1257,8 @@ fn handle_fs_action(action: &str, body: &str) -> String {
                         if count == 1 { "item" } else { "itens" },
                         links_note
                     ))
+                } else if skipped_links > 0 && last_err.is_empty() {
+                    Err(format!("Nada copiado: {} link(s) de pasta ignorado(s)", skipped_links))
                 } else {
                     Err(if last_err.is_empty() { "Nenhum item alterado".to_string() } else { last_err })
                 }
@@ -1268,7 +1320,13 @@ fn handle_fs_action(action: &str, body: &str) -> String {
                     .map(|_| format!("Movido: {}", base))
                     .map_err(|e| e.to_string())
             } else {
-                copy_recursive(&src, &dst).map(|_| format!("Copiado: {}", base)).map_err(|e| e.to_string())
+                if is_folder_link(&src) {
+                    Err(format!("{} e um link de pasta; nada copiado", base))
+                } else {
+                    copy_recursive(&src, &dst)
+                        .map(|_| format!("Copiado: {}", base))
+                        .map_err(|e| e.to_string())
+                }
             }
         }
         "delete" => {
@@ -1325,7 +1383,7 @@ fn shell_execute_properties(path: &str) {
     let mut sei = ShellExecuteInfoW {
         cb_size: std::mem::size_of::<ShellExecuteInfoW>() as u32,
         f_mask: SEE_MASK_INVOKEIDLIST,
-        hwnd: 0,
+        hwnd: shell_hwnd(),
         lp_verb: verb.as_ptr(),
         lp_file: file.as_ptr(),
         lp_parameters: std::ptr::null(),
@@ -1358,7 +1416,7 @@ pub(crate) fn shell_execute_verb(verb: &str, path: &str) -> Result<(), u32> {
         cb_size: std::mem::size_of::<ShellExecuteInfoW>() as u32,
         // NO_UI: a failure must stay silent, the caller still has the template.
         f_mask: SEE_MASK_INVOKEIDLIST | SEE_MASK_FLAG_NO_UI,
-        hwnd: 0,
+        hwnd: shell_hwnd(),
         lp_verb: verb_w.as_ptr(),
         lp_file: file_w.as_ptr(),
         lp_parameters: std::ptr::null(),
@@ -1766,6 +1824,20 @@ mod console_tests {
     /// was expanded by cmd.exe.
     const NASTY: &str = "pico11-test a'b&c;d%USERPROFILE%e";
 
+    /// The CI runner's temp path comes back as an 8.3 short name
+    /// (`RUNNER~1`), while PowerShell reports the long one, so compare the
+    /// paths resolved rather than as text.
+    fn assert_same_path(stdout: &[u8], expected: &Path) {
+        let got = String::from_utf8_lossy(stdout).trim().to_string();
+        assert!(!got.is_empty(), "the child printed nothing");
+        assert_eq!(
+            fs::canonicalize(&got).unwrap(),
+            fs::canonicalize(expected).unwrap(),
+            "got {}",
+            got
+        );
+    }
+
     fn nasty_dir() -> PathBuf {
         let p = std::env::temp_dir().join(NASTY);
         fs::create_dir_all(&p).unwrap();
@@ -1779,8 +1851,7 @@ mod console_tests {
         let out = console_command("cmd.exe", &["/c", "cd"], &dir.to_string_lossy())
             .output()
             .unwrap();
-        let got = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        assert_eq!(got, dir.to_string_lossy());
+        assert_same_path(&out.stdout, &dir);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1796,8 +1867,7 @@ mod console_tests {
         )
         .output()
         .unwrap();
-        let got = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        assert_eq!(got, dir.to_string_lossy());
+        assert_same_path(&out.stdout, &dir);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1826,8 +1896,7 @@ mod console_tests {
         let out = console_command("cmd.exe", &["/c", "cd"], &missing.to_string_lossy())
             .output()
             .unwrap();
-        let got = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        assert_eq!(got, std::env::current_dir().unwrap().to_string_lossy());
+        assert_same_path(&out.stdout, &std::env::current_dir().unwrap());
     }
 }
 
@@ -1986,5 +2055,72 @@ mod fs_tests {
         // A sibling whose name merely starts the same is a different folder.
         assert!(!inside(r"C:\Foobar", r"C:\Foo"));
         assert!(!inside(r"D:\Foo", r"C:\Foo"));
+    }
+
+    /// `move_by_copy` is the branch a rename cannot take, the one a move across
+    /// drives falls into. Calling it directly exercises it without a second
+    /// volume on the machine.
+    #[test]
+    fn a_cross_drive_move_copies_then_removes_the_source() {
+        let root = scratch("pico11-test-crossdrive");
+        let src = root.join("src");
+        fs::create_dir_all(src.join("a")).unwrap();
+        fs::write(src.join("a").join("f.txt"), b"x").unwrap();
+        let dst = root.join("dst");
+
+        move_by_copy(&src, &dst).unwrap();
+
+        assert!(!src.exists(), "the source must be gone");
+        assert_eq!(fs::read(dst.join("a").join("f.txt")).unwrap(), b"x".to_vec());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_cross_drive_move_with_a_folder_link_keeps_the_source_and_clears_the_destination() {
+        let root = scratch("pico11-test-crossdrive-link");
+        let src = root.join("src");
+        fs::create_dir_all(src.join("a")).unwrap();
+        fs::write(src.join("a").join("f.txt"), b"x").unwrap();
+        junction(&src.join("volta"), &src);
+        let dst = root.join("dst");
+
+        let err = move_by_copy(&src, &dst).unwrap_err();
+
+        assert!(err.to_string().contains("origem mantida"), "{}", err);
+        assert!(
+            src.join("a").join("f.txt").is_file(),
+            "the source must be kept when a link was skipped"
+        );
+        assert!(!dst.exists(), "the half-written destination must be cleared");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Pasting a folder link copies nothing, so the status line must not claim
+    /// an item was copied.
+    #[test]
+    fn a_folder_link_in_a_paste_is_reported_and_not_counted_as_copied() {
+        let root = scratch("pico11-test-topo-link");
+        let target = root.join("alvo");
+        fs::create_dir_all(&target).unwrap();
+        let link = root.join("link");
+        junction(&link, &target);
+        let dst_dir = root.join("dst");
+        fs::create_dir_all(&dst_dir).unwrap();
+
+        let esc = |p: &Path| p.to_string_lossy().replace('\\', "\\\\");
+        let body = format!(
+            "{{\"paths\":[\"{}\"],\"dstDir\":\"{}\"}}",
+            esc(&link),
+            esc(&dst_dir)
+        );
+        let out = handle_fs_action("copy_many", &body);
+
+        assert!(out.contains("\"ok\":false"), "{}", out);
+        assert!(out.contains("link"), "{}", out);
+        assert!(!dst_dir.join("link").exists());
+
+        let _ = fs::remove_dir_all(&root);
     }
 }
