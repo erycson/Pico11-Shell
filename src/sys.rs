@@ -1238,6 +1238,23 @@ fn spawn_detached(exe: &str, args: &[&str], hidden: bool) {
     let _ = cmd.spawn();
 }
 
+/// Builds a console process that starts in `dir`. The folder is handed to
+/// CreateProcess as the working directory and never put into a command string:
+/// a folder name can contain ' ; & or %, which cmd.exe and PowerShell read as
+/// syntax. An empty or missing folder leaves the default working directory.
+fn console_command(exe: &str, args: &[&str], dir: &str) -> Command {
+    let mut cmd = Command::new(exe);
+    cmd.args(args);
+    if !dir.is_empty() && Path::new(dir).is_dir() {
+        cmd.current_dir(dir);
+    }
+    cmd
+}
+
+fn spawn_in_dir(exe: &str, args: &[&str], dir: &str) {
+    let _ = console_command(exe, args, dir).spawn();
+}
+
 fn shell_execute_open(uri: &str) {
     let op = icons::to_wide("open");
     let file = icons::to_wide(uri);
@@ -1288,22 +1305,11 @@ fn handle_launch(body: &str) -> String {
         }
         "chrome" => spawn_detached(r"C:\Program Files\Google\Chrome\Application\chrome.exe", &[], false),
         "edge" => spawn_detached(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", &["--no-first-run"], false),
-        "cmd" => {
-            if target.is_empty() {
-                spawn_detached("cmd.exe", &[], false);
-            } else {
-                let cd = format!("cd /d \"{}\"", target);
-                spawn_detached("cmd.exe", &["/K", &cd], false);
-            }
-        }
-        "powershell" => {
-            if target.is_empty() {
-                spawn_detached("powershell.exe", &[], false);
-            } else {
-                let cd = format!("Set-Location -LiteralPath '{}'", target);
-                spawn_detached("powershell.exe", &["-NoExit", "-Command", &cd], false);
-            }
-        }
+        // Start the console in the folder as its working directory. Do not put the
+        // folder path into a command string: a folder name can contain ' ; & or %,
+        // which cmd.exe and PowerShell then parse as syntax.
+        "cmd" => spawn_in_dir("cmd.exe", &[], &target),
+        "powershell" => spawn_in_dir("powershell.exe", &["-NoExit"], &target),
         "taskmgr" => spawn_detached("taskmgr.exe", &[], false),
         "notepad" => spawn_detached("notepad.exe", &[], false),
         "mspaint" => spawn_detached("mspaint.exe", &[], false),
@@ -1657,4 +1663,78 @@ pub fn register_commands(engine: &mut JsEngine) {
     engine.register_command("launch", |v| {
         Ok(NativeValue::Json(handle_launch(&val_to_json_str(v))))
     });
+}
+
+#[cfg(test)]
+mod console_tests {
+    use super::*;
+
+    /// Every character that broke the old command strings: `'` closed the
+    /// PowerShell literal, `&` and `;` started a second command, and `%NAME%`
+    /// was expanded by cmd.exe.
+    const NASTY: &str = "pico11-test a'b&c;d%USERPROFILE%e";
+
+    fn nasty_dir() -> PathBuf {
+        let p = std::env::temp_dir().join(NASTY);
+        fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[test]
+    fn cmd_starts_in_a_folder_whose_name_is_shell_syntax() {
+        let dir = nasty_dir();
+        // `cd` with no argument prints the working directory it was given.
+        let out = console_command("cmd.exe", &["/c", "cd"], &dir.to_string_lossy())
+            .output()
+            .unwrap();
+        let got = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        assert_eq!(got, dir.to_string_lossy());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn powershell_starts_in_a_folder_whose_name_is_shell_syntax() {
+        // The shell launches `powershell.exe -NoExit`, which never returns, so
+        // the test drives the same builder with a command that does.
+        let dir = nasty_dir();
+        let out = console_command(
+            "powershell.exe",
+            &["-NoProfile", "-Command", "(Get-Location).Path"],
+            &dir.to_string_lossy(),
+        )
+        .output()
+        .unwrap();
+        let got = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        assert_eq!(got, dir.to_string_lossy());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Control case: the command string this PR removes cannot handle the same
+    /// folder. The `'` closes the literal and PowerShell fails to parse the rest.
+    #[test]
+    fn the_old_command_string_cannot_reach_that_folder() {
+        let dir = nasty_dir();
+        let script = format!(
+            "Set-Location -LiteralPath '{}'; (Get-Location).Path",
+            dir.to_string_lossy()
+        );
+        let out = Command::new("powershell.exe")
+            .args(["-NoProfile", "-Command", &script])
+            .output()
+            .unwrap();
+        let got = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        assert_ne!(got, dir.to_string_lossy(), "the old string should not resolve");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_folder_that_does_not_exist_leaves_the_default_working_directory() {
+        let missing = std::env::temp_dir().join("pico11-test-nao-existe-123");
+        let _ = fs::remove_dir_all(&missing);
+        let out = console_command("cmd.exe", &["/c", "cd"], &missing.to_string_lossy())
+            .output()
+            .unwrap();
+        let got = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        assert_eq!(got, std::env::current_dir().unwrap().to_string_lossy());
+    }
 }
