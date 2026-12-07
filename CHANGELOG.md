@@ -2,53 +2,6 @@
 
 All notable changes to **Pico11 Shell** are documented in this file.
 
-## [v0.2.1] - 2026-12-07
-
-Follow-ups to the v0.2.0 corrections, and the first published build of the 0.2
-line: v0.2.0's release workflow stopped at its own test step, so no binary was
-ever produced for that tag.
-
-### Fixed
-
-- **A failed cross-drive move no longer leaves half a tree behind:** when the
-  copy hit an error, or skipped a folder link and so kept the source, whatever
-  had already been written to the destination stayed there. The destination is
-  now cleared, so a failed move leaves nothing on either side.
-- **A folder link is no longer counted as a copied item:** pasting a symlink or
-  junction copies nothing, but the status line still said `Copiado: 1 item`. It
-  now reports the link as skipped, for both a multi-item paste and a single one.
-- **System dialogs are owned by the shell window:** the Recycle Bin and
-  permanent-delete confirmations, the Properties window and the UAC prompt for a
-  verb all passed `hwnd: 0`. Against a borderless full-screen shell such a dialog
-  can open behind the window and look like a hang. They now take the `PicoShell`
-  window as owner, falling back to the previous behaviour while that window is
-  not up yet.
-- **The release build's own test fix:** the working-directory tests compared
-  paths as text, and the CI runner reports its temp folder as the 8.3 short name
-  `RUNNER~1` while PowerShell reports the long one. They now compare resolved
-  paths. This was a fault in the test, not in the shell.
-
-### Added
-
-- **Four more tests, 26 in all:**
-  - a real Registry verb, registered under HKCU for the duration of the test and
-    removed afterwards, invoked end to end on a folder named `a&b c'd`. Its
-    program is `cmd.exe`, which re-reads its own command line, so this is the
-    case the quoting exists for; the folder arrives as one argument;
-  - the cross-drive move branch, both when it succeeds and when a folder link
-    makes it keep the source and clear the destination;
-  - a paste of a folder link, which must report the link and count nothing.
-
-### Known limits
-
-- A verb whose program is `cmd.exe` still has `%NAME%` in the path expanded by
-  cmd itself. That is cmd re-reading its own command line, which happens to
-  Explorer in the same way, and is no longer a command injection because the
-  path cannot leave its quotes.
-- The permanent-delete path has no end-to-end test. Running it opens the modal
-  confirmation the fix adds, which would hang the run. The flags and the result
-  mapping are covered.
-
 ## [v0.2.0] - 2026-12-07
 
 Correction release. Four paths that built a Windows command line out of a file
@@ -88,17 +41,31 @@ that CI runs.
   confirmation, as Explorer does. Cancelling deletes nothing.
 - **Copying no longer follows folder links ([#3](https://github.com/erycson/Pico11-Shell/pull/3)):** a folder holding a symlink
   or junction back to one of its parents made the copy descend until the disk
-  filled or the stack overflowed. Folder links are skipped and reported, a
-  cross-drive move keeps the source when one was skipped, and the
+  filled or the stack overflowed. Folder links are skipped and reported, and the
   paste-into-itself check now ignores case.
+- **A failed cross-drive move leaves nothing behind ([#7](https://github.com/erycson/Pico11-Shell/pull/7)):** when the copy hit an
+  error, or skipped a folder link and so kept the source, whatever had already
+  been written to the destination stayed there. The destination is now cleared.
+- **A folder link is not counted as a copied item ([#7](https://github.com/erycson/Pico11-Shell/pull/7)):** pasting a symlink or
+  junction copies nothing, but the status line still said `Copiado: 1 item`. It
+  now reports the link as skipped, for a multi-item paste and a single one.
+- **System dialogs are owned by the shell window ([#7](https://github.com/erycson/Pico11-Shell/pull/7)):** the Recycle Bin and
+  permanent-delete confirmations, the Properties window and the UAC prompt for a
+  verb all passed `hwnd: 0`. Against a borderless full-screen shell such a dialog
+  can open behind the window and look like a hang. They now take the `PicoShell`
+  window as owner, falling back to the previous behaviour while that window is
+  not up yet.
 
 ### Added
 
-- **Automated test suite (22 tests):** placeholder substitution and command
-  quoting for context menu verbs, the working directory of a console started in
-  a folder, the delete flags and result mapping, junction detection, the copy
-  link loop, and the paste-into-itself check. Several carry a control case that
-  proves the old behaviour was wrong.
+- **Automated test suite (26 tests), run by CI and by the release build.** The
+  project had none before. Covered: placeholder substitution and command quoting
+  for context menu verbs, including a **real Registry verb** registered under
+  HKCU and invoked end to end on a folder named `a&b c'd`; the working directory
+  of a console started in a folder whose name is shell syntax; the delete flags
+  and result mapping; junction detection, the copy link loop, the cross-drive
+  move branch, and the paste-into-itself check. Several carry a control case
+  that proves the old behaviour was wrong.
 
 ### Changed
 
@@ -106,8 +73,19 @@ that CI runs.
   `actions/setup-node` v7, `actions/configure-pages` v6,
   `actions/upload-pages-artifact` v5, `actions/deploy-pages` v5 and
   `softprops/action-gh-release` v3, which clears the Node 20 deprecation warning
-  on every run. The project's own build also moves from Node 20 to Node 24, and
-  CI and the release build now run `cargo test`.
+  on every run. The project's own build also moves from Node 20 to Node 24.
+
+### Known limits
+
+- A verb whose program is `cmd.exe` still has `%NAME%` in the path expanded by
+  cmd itself. That is cmd re-reading its own command line, which happens to
+  Explorer in the same way, and is no longer a command injection because the
+  path cannot leave its quotes.
+- A cross-drive move is only exercised by calling its branch directly; the
+  machine running the tests has one volume.
+- The permanent-delete path has no end-to-end test. Running it opens the modal
+  confirmation the fix adds, which would hang the run. The flags and the result
+  mapping are covered.
 
 ## [v0.1.0] - 2026-12-06
 
