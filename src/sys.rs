@@ -1666,7 +1666,7 @@ pub fn register_commands(engine: &mut JsEngine) {
 }
 
 #[cfg(test)]
-mod tests {
+mod console_tests {
     use super::*;
 
     /// Every character that broke the old command strings: `'` closed the
