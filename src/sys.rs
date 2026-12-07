@@ -1697,7 +1697,7 @@ pub fn register_commands(engine: &mut JsEngine) {
 }
 
 #[cfg(test)]
-mod tests {
+mod fs_tests {
     use super::*;
 
     fn scratch(name: &str) -> PathBuf {
