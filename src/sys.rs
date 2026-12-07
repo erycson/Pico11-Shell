@@ -1695,3 +1695,116 @@ pub fn register_commands(engine: &mut JsEngine) {
         Ok(NativeValue::Json(handle_launch(&val_to_json_str(v))))
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&p);
+        fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    /// A junction needs no privilege, unlike a symlink, so this runs anywhere.
+    fn junction(link: &Path, target: &Path) {
+        let out = Command::new("cmd.exe")
+            .args(["/c", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .output()
+            .unwrap();
+        assert!(
+            link.exists(),
+            "mklink /J failed: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+    }
+
+    #[test]
+    fn a_junction_is_seen_as_a_folder_link() {
+        let root = scratch("pico11-test-junction");
+        let target = root.join("alvo");
+        fs::create_dir_all(&target).unwrap();
+        let link = root.join("link");
+        junction(&link, &target);
+
+        let ft = fs::symlink_metadata(&link).unwrap().file_type();
+        assert!(ft.is_symlink_dir(), "the rest of the fix rests on this");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The bug this PR fixes: a folder holding a link back to one of its own
+    /// parents made the copy descend for ever. There is no control case here on
+    /// purpose, because running the old code would fill the disk.
+    #[test]
+    fn a_link_loop_does_not_make_the_copy_recurse() {
+        let root = scratch("pico11-test-loop");
+        let src = root.join("src");
+        fs::create_dir_all(src.join("sub")).unwrap();
+        fs::write(src.join("sub").join("a.txt"), b"a").unwrap();
+        junction(&src.join("volta"), &src);
+
+        let dst = root.join("dst");
+        let skipped = copy_recursive(&src, &dst).unwrap();
+
+        assert_eq!(skipped, 1, "the folder link should be reported as skipped");
+        assert!(
+            dst.join("sub").join("a.txt").is_file(),
+            "real content must still be copied"
+        );
+        assert!(!dst.join("volta").exists(), "the link must not be followed");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_tree_without_links_is_copied_whole() {
+        let root = scratch("pico11-test-copia");
+        let src = root.join("src");
+        fs::create_dir_all(src.join("a").join("b")).unwrap();
+        fs::write(src.join("a").join("b").join("f.txt"), b"conteudo").unwrap();
+
+        let dst = root.join("dst");
+        assert_eq!(copy_recursive(&src, &dst).unwrap(), 0);
+        assert_eq!(
+            fs::read(dst.join("a").join("b").join("f.txt")).unwrap(),
+            b"conteudo".to_vec()
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_move_on_the_same_volume_leaves_nothing_behind() {
+        // The cross-volume branch, which copies and then deletes, needs a
+        // second drive and is not covered here.
+        let root = scratch("pico11-test-move");
+        let src = root.join("src.txt");
+        fs::write(&src, b"x").unwrap();
+        let dst = root.join("dst.txt");
+
+        move_path(&src, &dst).unwrap();
+
+        assert!(!src.exists());
+        assert_eq!(fs::read(&dst).unwrap(), b"x".to_vec());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pasting_into_the_folder_being_copied_is_refused_whatever_the_case() {
+        let inside = |d: &str, s: &str| is_same_or_inside(Path::new(d), Path::new(s));
+
+        assert!(inside(r"C:\Foo", r"c:\foo"));
+        assert!(inside(r"c:\foo\bar", r"C:\Foo"));
+        assert!(inside(r"C:\Foo\bar", r"C:\Foo\"));
+        assert!(inside(r"C:\qualquer", r"C:\"));
+
+        // A sibling whose name merely starts the same is a different folder.
+        assert!(!inside(r"C:\Foobar", r"C:\Foo"));
+        assert!(!inside(r"D:\Foo", r"C:\Foo"));
+    }
+}
