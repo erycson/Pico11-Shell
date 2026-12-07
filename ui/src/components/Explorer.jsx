@@ -1521,8 +1521,8 @@ export function ExplorerWindow({ sys, onClose }) {
                   className="h-[28px] pl-2 pr-2.5 rounded-[4px] flex flex-row items-center gap-2.5 text-[12.5px] text-[#1b1b1b]"
                   onClick={() => {
                     apiPost("/api/shell/exec-verb", {
+                      kind: ctxMenu.kind,
                       verb: dv.verb || "",
-                      cmd: dv.cmd || "",
                       target: ctxMenu.targetPath,
                     });
                     setCtxMenu(null);
@@ -1593,8 +1593,8 @@ export function ExplorerWindow({ sys, onClose }) {
                   className="h-[28px] pl-2 pr-2.5 rounded-[4px] flex flex-row items-center gap-2.5 text-[12.5px] text-[#1b1b1b]"
                   onClick={() => {
                     apiPost("/api/shell/exec-verb", {
+                      kind: ctxMenu.kind,
                       verb: dv.verb || "",
-                      cmd: dv.cmd || "",
                       target: ctxMenu.targetPath,
                     });
                     setCtxMenu(null);
